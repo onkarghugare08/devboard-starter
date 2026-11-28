@@ -20,6 +20,16 @@ spec:
         image: onkar1817/devboard-backend:5e855ad
         ports:
         - containerPort: 8080
+        # liveness = "restart me if I'm stuck" (no DB check, so a DB outage
+        # doesn't cause a restart storm); readiness = "send me traffic" (checks DB).
+        livenessProbe:
+          httpGet: { path: /health, port: 8080 }
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        readinessProbe:
+          httpGet: { path: /ready, port: 8080 }
+          periodSeconds: 5
+          failureThreshold: 2
         env:
           - name: PORT
             valueFrom:

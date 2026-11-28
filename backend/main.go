@@ -2,21 +2,28 @@
 //
 // This is the "advanced" branch's backend: the same React UI as the
 // fundamentals branch, but its data now comes from real HTTP endpoints
-// backed by Postgres instead of an in-memory mock store. No auth, no queues,
-// no tracing — just projects and tasks CRUD, kept deliberately small so the
-// wiring (UI → gateway → Go → Postgres) is the whole lesson.
+// backed by Postgres instead of an in-memory mock store. No auth, no queues —
+// just projects and tasks CRUD, plus production basics: JSON logs, Prometheus
+// metrics (/metrics), liveness (/health) vs readiness (/ready) probes, and
+// graceful shutdown. See observability.go.
 package main
 
 import (
+	"context"
 	"database/sql"
-	"log"
+	"errors"
 	"net/http"
+	"net/url"
 	"os"
+	"os/signal"
 	"strconv"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	_ "github.com/lib/pq"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
 var db *sql.DB
@@ -43,34 +50,86 @@ type Project struct {
 	CreatedAt   string `json:"created_at"`
 }
 
+// logger is the process-wide structured logger (JSON to stdout).
+var logger = newLogger()
+
+// shuttingDown flips to true on SIGTERM so /ready fails first and Kubernetes
+// stops sending new traffic before the server actually closes.
+var shuttingDown atomic.Bool
+
 func main() {
-	dsn := env("POSTGRES_URL", "postgres://devboard:devboard@localhost:5432/devboard?sslmode=disable")
+	gin.SetMode(env("GIN_MODE", gin.ReleaseMode))
 
 	var err error
-	db, err = sql.Open("postgres", dsn)
+	db, err = sql.Open("postgres", buildDSN())
 	if err != nil {
-		log.Fatalf("[backend] FATAL open db: %v", err)
+		fatal("open db", err)
 	}
 	db.SetMaxOpenConns(10)
+	db.SetMaxIdleConns(5)
+	db.SetConnMaxLifetime(30 * time.Minute)
 
-	// Wait for Postgres to accept connections (compose start ordering).
+	// Wait for Postgres to accept connections (compose/k8s start ordering).
 	for i := 0; i < 30; i++ {
 		if err = db.Ping(); err == nil {
 			break
 		}
-		log.Printf("[backend] waiting for postgres (%d)…", i+1)
+		logger.Warn("waiting for postgres", "attempt", i+1, "error", err.Error())
 		time.Sleep(2 * time.Second)
 	}
 	if err != nil {
-		log.Fatalf("[backend] FATAL ping db: %v", err)
+		fatal("ping db", err)
 	}
-	log.Println("[backend] connected to postgres")
+	dbUp.Set(1)
+	logger.Info("connected to postgres")
 
-	r := gin.Default()
+	srv := &http.Server{
+		Addr:              ":" + env("PORT", "8080"),
+		Handler:           newRouter(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
 
+	go func() {
+		logger.Info("listening", "addr", srv.Addr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			fatal("http server", err)
+		}
+	}()
+
+	// Graceful shutdown: on SIGTERM (pod deletion / rolling update) fail
+	// readiness, give the load balancer a moment to notice, then drain.
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, os.Interrupt)
+	<-stop
+	shuttingDown.Store(true)
+	logger.Info("shutdown signal received, draining")
+	time.Sleep(5 * time.Second)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		logger.Error("graceful shutdown failed", "error", err.Error())
+	}
+	_ = db.Close()
+	logger.Info("stopped")
+}
+
+// newRouter wires middleware and routes. Split out of main() so tests can
+// exercise the HTTP layer without a real server.
+func newRouter() *gin.Engine {
+	r := gin.New()
+	r.Use(gin.Recovery(), requestID(), observe(logger))
+
+	// Liveness: "is the process alive?" — never touches the DB, so a DB outage
+	// doesn't make Kubernetes restart healthy pods in a loop.
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "backend"})
 	})
+
+	// Readiness: "can this pod serve traffic right now?" — checks the DB.
+	r.GET("/ready", readiness)
+
+	r.GET("/metrics", gin.WrapH(promhttp.Handler()))
 
 	r.GET("/projects", listProjects)
 	r.POST("/projects", createProject)
@@ -78,12 +137,54 @@ func main() {
 	r.POST("/tasks", createTask)
 	r.PATCH("/tasks/:id", updateTask)
 	r.GET("/search", searchTasks)
+	return r
+}
 
-	port := env("PORT", "8080")
-	log.Printf("[backend] listening on :%s", port)
-	if err := r.Run(":" + port); err != nil {
-		log.Fatalf("[backend] FATAL: %v", err)
+func readiness(c *gin.Context) {
+	if shuttingDown.Load() {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "shutting_down"})
+		return
 	}
+	if db == nil {
+		dbUp.Set(0)
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "db_not_configured"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+	defer cancel()
+	if err := db.PingContext(ctx); err != nil {
+		dbUp.Set(0)
+		logger.Error("readiness: db ping failed", "request_id", c.GetString("request_id"), "error", err.Error())
+		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "db_unreachable"})
+		return
+	}
+	dbUp.Set(1)
+	c.JSON(http.StatusOK, gin.H{"status": "ready"})
+}
+
+// buildDSN prefers an explicit POSTGRES_URL (docker-compose / local). In
+// Kubernetes it assembles the URL from separate variables instead, because
+// AWS-generated RDS passwords contain characters like '/', '@' and ':' that
+// break a hand-concatenated URL — url.UserPassword escapes them correctly.
+func buildDSN() string {
+	if u := os.Getenv("POSTGRES_URL"); u != "" {
+		return u
+	}
+	q := url.Values{}
+	q.Set("sslmode", env("POSTGRES_SSLMODE", "disable")) // RDS: "require"
+	u := url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(env("POSTGRES_USER", "devboard"), env("POSTGRES_PASSWORD", "devboard")),
+		Host:     env("POSTGRES_HOST", "localhost") + ":" + env("POSTGRES_PORT", "5432"),
+		Path:     "/" + env("POSTGRES_DB", "devboard"),
+		RawQuery: q.Encode(),
+	}
+	return u.String()
+}
+
+func fatal(msg string, err error) {
+	logger.Error(msg, "error", err.Error())
+	os.Exit(1)
 }
 
 func listProjects(c *gin.Context) {
@@ -316,7 +417,11 @@ func join(parts []string, sep string) string {
 }
 
 func fail(c *gin.Context, err error) {
-	log.Printf("[backend] ERROR: %v", err)
+	logger.Error("handler error",
+		"request_id", c.GetString("request_id"),
+		"route", c.FullPath(),
+		"error", err.Error(),
+	)
 	c.JSON(http.StatusInternalServerError, gin.H{"error": "internal error"})
 }
 

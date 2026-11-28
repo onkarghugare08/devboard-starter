@@ -20,5 +20,11 @@ spec:
           image: {{ .Values.frontend.image }}
           ports:
             - containerPort: {{ .Values.frontend.containerPort }}
+          livenessProbe:
+            httpGet: { path: /healthz, port: {{ .Values.frontend.containerPort }} }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /healthz, port: {{ .Values.frontend.containerPort }} }
+            periodSeconds: 5
           resources:
 {{ toYaml .Values.frontend.resources | indent 12 }}

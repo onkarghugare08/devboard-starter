@@ -86,12 +86,12 @@ docker run -d --name backend --network devboard-net \
 
 ### Step 5: Run the frontend
 
-It serves the app on port 4173 inside the container; we map it to 8080 on your
+nginx serves the app on port 8080 inside the container; we map it to 8080 on your
 machine.
 
 ```bash
 docker run -d --name frontend --network devboard-net \
-  -p 8080:4173 \
+  -p 8080:8080 \
   devboard-frontend
 ```
 

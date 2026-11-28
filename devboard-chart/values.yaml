@@ -3,7 +3,7 @@ namespace: devboard
 frontend:
   image: onkar1817/devboard-frontend:latest
   replicas: 1
-  containerPort: 4173
+  containerPort: 8080
   service:
     type: NodePort
     port: 80

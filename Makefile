@@ -37,6 +37,11 @@ smoke:
 	@echo "backend health:"
 	curl -s http://localhost:8081/health
 	@echo ""
+	@echo "backend readiness (checks the DB):"
+	curl -s http://localhost:8081/ready
+	@echo ""
+	@echo "prometheus metrics (sample):"
+	curl -s http://localhost:8081/metrics | grep -E '^(devboard_db_up|http_requests_total)' | head -5
 	@echo "frontend page:"
 	curl -s -o /dev/null -w "  HTTP %{http_code}\n" http://localhost:8080/
 	@echo "tasks from the database:"

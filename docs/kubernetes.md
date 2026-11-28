@@ -56,7 +56,7 @@ in `docker-compose.yml` all have a Kubernetes equivalent:
 | `depends_on` + `healthcheck` | readiness/liveness `probes` | K8s doesn't just wait for a container to start — it continuously checks it's still healthy, and only sends traffic once a probe passes |
 | `.env` values | `ConfigMap` / `Secret` | non-secret config vs. secret config get separate objects, injected as env vars the same way |
 | a named `volume:` | `PersistentVolumeClaim` | same idea (durable storage independent of the container), but requested per-Pod and provisioned by the cluster |
-| `ports:` on a service | a `Service` | gives Pods a stable name and IP other Pods can call — this is *why* `http://backend:8080` still works unchanged in `vite.preview.config.js` |
+| `ports:` on a service | a `Service` | gives Pods a stable name and IP other Pods can call — this is *why* `http://backend:8080` still works unchanged in `frontend/nginx/default.conf.template` |
 | exposing to your laptop | a `Gateway` + `HTTPRoute` | compose just published a host port; a real cluster needs a routing layer in front of many possible backends — that's what Gateway API is |
 
 ## 2. Kind basics
@@ -178,13 +178,13 @@ of the **Gateway API**. Four objects here:
   `EnvoyProxy` config above via `infrastructure.parametersRef`). This is the
   object a platform team usually owns.
 - `HTTPRoute` — "route matching traffic to this Service" (here, everything
-  → `frontend:4173`). This is the object an app team usually owns — the
+  → `frontend:8080`). This is the object an app team usually owns — the
   split is the whole point of the API: infra and app concerns don't have to
   live in the same YAML anymore, unlike a single Ingress resource.
 
 We only route to `frontend` — the frontend container already proxies
 `/api/*` to the `backend` Service internally (see
-`frontend/vite.preview.config.js`), exactly like it does in compose.
+`frontend/nginx/default.conf.template`), exactly like it does in compose.
 
 ## 4. Run it
 

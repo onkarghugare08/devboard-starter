@@ -1,34 +1,30 @@
-# Stage 1 — build the app
-FROM dhi.io/node:26-dev AS build
+# syntax=docker/dockerfile:1
+# ---- Stage 1: build the static bundle ----
+FROM node:22-alpine AS build
 
 WORKDIR /app
 
-COPY package*.json ./
-
-RUN npm install --legacy-peer-deps
-
-# Install vite explicitly if not already in package.json
-RUN npm list vite > /dev/null 2>&1 || npm install --no-save vite@5.4.11
+# Lockfile first so the dependency layer is cached until it changes.
+# `npm ci` installs exactly what package-lock.json says (reproducible builds).
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --legacy-peer-deps
 
 COPY . .
-
 RUN npm run build
 
-# Stage 2 — distroless runtime (minimal, secure)
-FROM dhi.io/node:26
+# ---- Stage 2: serve with nginx ----
+# A Vite build is just static files, so the runtime needs no Node.js and no
+# node_modules — only a web server. The "unprivileged" image runs as a
+# non-root user and listens on 8080 instead of 80.
+FROM nginxinc/nginx-unprivileged:1.28-alpine
 
-WORKDIR /app
+# Where nginx forwards /api/*. Same service name in docker-compose and in
+# Kubernetes (Service "backend"), so the default works in both.
+ENV BACKEND_URL=http://backend:8080
 
-# Copy built files from builder
-COPY --from=build /app/dist ./dist
+# Files in /etc/nginx/templates are run through envsubst at container start,
+# which fills in ${BACKEND_URL}.
+COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
+COPY --from=build /app/dist /usr/share/nginx/html
 
-# Copy all node_modules from builder (includes vite)
-COPY --from=build /app/node_modules ./node_modules
-
-COPY vite.preview.config.js ./vite.config.js
-
-EXPOSE 4173
-
-# Use exec form for proper signal handling
-ENTRYPOINT ["node", "--no-warnings"]
-CMD ["./node_modules/.bin/vite", "preview", "--host", "0.0.0.0", "--port", "4173"]
+EXPOSE 8080

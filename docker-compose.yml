@@ -1,6 +1,6 @@
 # DevBoard (advanced) — UI + Go backend + Postgres. That's the whole stack.
 #
-#   browser ──▶ frontend (vite preview :4173) ──/api──▶ backend (Go) ──▶ postgres
+#   browser ──▶ frontend (nginx :8080) ──/api──▶ backend (Go) ──▶ postgres
 #
 # Every configurable value lives in .env — Compose loads it automatically and
 # fills in the ${...} placeholders below. Edit .env, not this file, to change
@@ -35,6 +35,10 @@ services:
     build: ./backend
     image: onkar1817/devboard-backend:${IMAGE_TAG:-latest}  
     container_name: devboard-backend
+    # The backend drains for ~5s on SIGTERM (fails /ready, then finishes
+    # in-flight requests). Give it room before Docker sends SIGKILL.
+    # Kubernetes' default terminationGracePeriodSeconds (30s) already covers it.
+    stop_grace_period: 30s
     environment:
       PORT: "${BACKEND_PORT}"
       POSTGRES_URL: "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable"
@@ -53,7 +57,7 @@ services:
     depends_on:
       - backend
     ports:
-      - "${FRONTEND_HOST_PORT}:4173"  
+      - "${FRONTEND_HOST_PORT}:8080"
     networks:
       -  webnet
 

@@ -1,26 +1,28 @@
-FROM dhi.io/golang:1-alpine AS builder
+# syntax=docker/dockerfile:1
+# ---- Stage 1: build a static Go binary ----
+FROM golang:1.26-alpine AS builder
 
-WORKDIR /app
+WORKDIR /src
 
+# Dependencies first so this layer is cached until go.mod/go.sum change.
 COPY go.mod go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 go build -o devboard-backend .
+# CGO off → fully static binary that runs on a distroless "static" base.
+# -trimpath and -s -w strip local paths and debug symbols (smaller, reproducible).
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/devboard-backend .
 
-FROM dhi.io/golang:1-alpine
+# ---- Stage 2: minimal runtime ----
+# distroless/static: no shell, no package manager, no Go toolchain — just CA
+# certs (needed for RDS TLS) and the binary. Runs as UID 65532 (nonroot).
+FROM gcr.io/distroless/static-debian12:nonroot
 
-WORKDIR /app
+COPY --from=builder /out/devboard-backend /devboard-backend
 
-COPY --from=builder /app/devboard-backend ./devboard-backend
-
-# Ensure binary is executable
-RUN chmod +x ./devboard-backend
-
-# DHI image runs as nonroot by default
-USER nonroot
-
+USER nonroot:nonroot
 EXPOSE 8080
 
-# Use exec form for proper signal handling
-ENTRYPOINT ["./devboard-backend"]
+ENTRYPOINT ["/devboard-backend"]

@@ -19,7 +19,13 @@ spec:
       - name: devboard-frontend
         image: onkar1817/devboard-frontend:latest
         ports:
-        - containerPort: 4173
+        - containerPort: 8080
+        livenessProbe:
+          httpGet: { path: /healthz, port: 8080 }
+          periodSeconds: 10
+        readinessProbe:
+          httpGet: { path: /healthz, port: 8080 }
+          periodSeconds: 5
         resources:
           requests: # minimum resource requirement
             cpu: 10m # 0.01 Cores of CPU

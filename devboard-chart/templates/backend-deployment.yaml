@@ -20,6 +20,14 @@ spec:
           image: {{ .Values.backend.image }}
           ports:
             - containerPort: {{ .Values.backend.containerPort }}
+          livenessProbe:
+            httpGet: { path: /health, port: {{ .Values.backend.containerPort }} }
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /ready, port: {{ .Values.backend.containerPort }} }
+            periodSeconds: 5
+            failureThreshold: 2
           env:
             - name: PORT
               valueFrom:
