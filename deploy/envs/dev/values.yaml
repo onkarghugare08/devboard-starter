@@ -1,5 +1,5 @@
 # DevBoard - dev environment overrides for devboard-chart.
-# Bumped automatically by .github/workflows/pipeline.yml on every merge to main.
+# Bumped automatically by stage 8 (.github/workflows/08-deploy-dev.yml) on every merge to main.
 # Do not edit the image lines by hand: git history here IS the deploy log.
 backend:
   image: onkar1817/devboard-backend:cb39346

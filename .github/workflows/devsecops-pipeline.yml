@@ -1,0 +1,96 @@
+# DevBoard DevSecOps pipeline: one stage per file, run strictly in order.
+# A failed stage stops everything after it.
+#
+#   1 Secrets scan   (gitleaks)
+#   2 Dependency scan (govulncheck, npm audit)
+#   3 Code scan + tests (go vet/test, gosec, vitest)
+#   4 Dockerfile lint (hadolint)
+#   5 Docker build    (image -> artifact)
+#   6 Trivy image scan (CRITICAL/HIGH gate)
+#   ---- below runs on main only, never on PRs ----
+#   7 Docker push     (Docker Hub, + ECR via OIDC when enabled)
+#   8 GitOps deploy   (bump deploy/envs/dev -> ArgoCD syncs)
+#
+# Staging / prod: run promote.yml by hand. See docs/cicd.md.
+
+name: DevSecOps Pipeline
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - ".github/workflows/**"
+      - ".trivyignore"
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: devsecops-${{ github.ref }}
+  # Supersede stale PR runs; never cancel a main run halfway through a push.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  secrets-scan:
+    name: 1 · Secrets scan
+    uses: ./.github/workflows/01-secrets-scan.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
+  dependency-scan:
+    name: 2 · Dependency scan
+    needs: secrets-scan
+    uses: ./.github/workflows/02-dependency-scan.yml
+
+  code-scan:
+    name: 3 · Code scan & tests
+    needs: dependency-scan
+    uses: ./.github/workflows/03-code-scan.yml
+    permissions:
+      contents: read
+      security-events: write
+
+  dockerfile-lint:
+    name: 4 · Dockerfile lint
+    needs: code-scan
+    uses: ./.github/workflows/04-dockerfile-lint.yml
+
+  docker-build:
+    name: 5 · Docker build
+    needs: dockerfile-lint
+    uses: ./.github/workflows/05-docker-build.yml
+
+  image-scan:
+    name: 6 · Trivy image scan
+    needs: docker-build
+    uses: ./.github/workflows/06-image-scan.yml
+    permissions:
+      contents: read
+      security-events: write
+
+  docker-push:
+    name: 7 · Docker push
+    needs: [docker-build, image-scan]
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/07-docker-push.yml
+    with:
+      image_tag: ${{ needs.docker-build.outputs.image_tag }}
+    secrets: inherit
+    permissions:
+      contents: read
+      id-token: write
+
+  deploy-dev:
+    name: 8 · GitOps deploy (dev)
+    needs: [docker-build, docker-push]
+    uses: ./.github/workflows/08-deploy-dev.yml
+    with:
+      image_tag: ${{ needs.docker-build.outputs.image_tag }}
+    permissions:
+      contents: write

@@ -221,7 +221,9 @@ Ollama model: no API keys, and your data stays local. See
 
 ## CI/CD
 
-Every PR runs blocking test and security gates (tests, govulncheck, npm audit,
+`devsecops-pipeline.yml` runs 8 stages in order: secrets scan → dependency scan →
+code scan + tests → Dockerfile lint → build → Trivy image scan → push → GitOps deploy.
+Every PR runs the blocking gates (tests, govulncheck, npm audit,
 gitleaks, and a Trivy image scan). Merges to `main` push SHA-tagged images and
 bump `deploy/envs/dev` for ArgoCD. Staging and prod are promoted by hand, with
 an approval step for prod. See [docs/cicd.md](docs/cicd.md).

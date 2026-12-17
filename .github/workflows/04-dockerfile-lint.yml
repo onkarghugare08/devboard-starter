@@ -1,0 +1,23 @@
+# Stage 4 - Dockerfile lint (hadolint). BLOCKING on errors; warnings are shown only.
+name: "04 - Dockerfile Lint"
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  hadolint:
+    name: hadolint - ${{ matrix.component }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: ${{ matrix.component }}/Dockerfile
+          failure-threshold: error

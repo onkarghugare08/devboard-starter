@@ -1,39 +1,56 @@
 # CI/CD and GitOps promotion (Phase 3)
 
-Two workflows replace the nine older ones:
-
-| Workflow | Trigger | What it does |
-|---|---|---|
-| `.github/workflows/pipeline.yml` | PR to `main`, push to `main` | Tests and scan gates, then build, then the image scan gate, then push, then bump **dev** |
-| `.github/workflows/promote.yml` | Manual (Actions → Promote → Run) | Copies the image tags **dev → staging** or **staging → prod** after a fresh re-scan |
-
-CI never runs `kubectl`. It only commits image tags to git, and ArgoCD pulls them into the cluster.
+The pipeline is one orchestrator, `devsecops-pipeline.yml`, that runs eight stage
+workflows **strictly in order**. Each stage is its own file, so it shows up as a
+separate box in the Actions graph. A failed stage stops every stage after it.
 
 ```
-PR ──► backend ─┐
-       frontend ┼─► image (build → Trivy gate) ──X (PRs stop here, nothing pushed)
-       secrets  │
-       dockerfile┘
-main ─► same ──────► image ──► push Docker Hub (+ ECR) ──► deploy-dev: commit deploy/envs/dev
-                                                                     │
-Promote(staging) ── re-scan ─► commit deploy/envs/staging            │  ArgoCD syncs
-Promote(prod)  ── re-scan ─► ⏸ approval ─► commit deploy/envs/prod   ▼  each env
+ PR / push to main
+        │
+ ┌──────▼───────────────┐
+ │ 1 Secrets scan       │ gitleaks ─────────────────────────────── 01-secrets-scan.yml
+ ├──────────────────────┤
+ │ 2 Dependency scan    │ govulncheck · npm audit ─────────────── 02-dependency-scan.yml
+ ├──────────────────────┤
+ │ 3 Code scan + tests  │ go vet/test · gosec · vitest · build ── 03-code-scan.yml
+ ├──────────────────────┤
+ │ 4 Dockerfile lint    │ hadolint ────────────────────────────── 04-dockerfile-lint.yml
+ ├──────────────────────┤
+ │ 5 Docker build       │ image → .tar artifact ───────────────── 05-docker-build.yml
+ ├──────────────────────┤
+ │ 6 Trivy image scan   │ CRITICAL/HIGH gate on that .tar ─────── 06-image-scan.yml
+ └──────┬───────────────┘
+        │  PRs stop here: nothing is pushed
+ ┌──────▼───────────────┐
+ │ 7 Docker push        │ same .tar → Docker Hub (+ ECR/OIDC) ─── 07-docker-push.yml
+ ├──────────────────────┤
+ │ 8 GitOps deploy dev  │ commit deploy/envs/dev ──────────────── 08-deploy-dev.yml
+ └──────┬───────────────┘
+        ▼ ArgoCD syncs dev
+
+ promote.yml (manual):  dev ─re-scan─► staging ─re-scan─► ⏸ approval ─► prod
 ```
 
-## Gates
+CI never runs `kubectl`. It only commits image tags to git, and ArgoCD pulls them.
 
-| Gate | Blocks? | Rule |
-|---|---|---|
-| `go vet`, `go test -race` | yes | |
-| govulncheck | yes | Fails only when a vulnerable function is **reachable** |
-| vitest, `vite build` | yes | |
-| `npm audit --omit=dev` | yes | HIGH+ in production deps |
-| gitleaks | yes | Any secret in the pushed / PR commits |
-| hadolint | yes, on `error` | Warnings are shown but don't block |
-| **Trivy image scan** | **yes** | CRITICAL/HIGH **with a fix available** (`ignore-unfixed`) |
-| golangci-lint, ESLint, gosec, npm audit (dev deps) | advisory | gosec and Trivy (incl. MEDIUM) upload SARIF to *Security → Code scanning* |
+## Stages and gates
 
-The image is built once, loaded into the runner, scanned, and only then pushed, so the scanned image is the one that ships. This closes **H5** from the [Phase 1 report](security/phase1-vulnerability-report.md).
+| # | Stage | Blocks on | Advisory (reported, never blocks) |
+|---|---|---|---|
+| 1 | Secrets scan | any secret in the pushed / PR commits (gitleaks) | |
+| 2 | Dependency scan | reachable Go vuln (govulncheck); HIGH+ in prod npm deps | npm audit on dev deps |
+| 3 | Code scan + tests | `go vet`, `go test -race`, vitest, `vite build` | gosec (SARIF), golangci-lint, ESLint |
+| 4 | Dockerfile lint | hadolint `error` | hadolint warnings |
+| 5 | Docker build | build failure | |
+| 6 | **Trivy image scan** | **CRITICAL/HIGH with a fix available** | full report incl. MEDIUM (SARIF) |
+| 7 | Docker push | push failure | |
+| 8 | GitOps deploy | commit/push failure | |
+
+SARIF results show up under *Security → Code scanning*.
+
+Stage 5 builds each image **once** and saves it as a tarball artifact. Stage 6
+scans that tarball and stage 7 pushes it, so the scanned image is the one
+that ships. This closes **H5** from the [Phase 1 report](security/phase1-vulnerability-report.md).
 
 To accept a CVE you can't fix yet, add it to `.trivyignore` with an `exp:` date and a reason.
 

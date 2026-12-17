@@ -1,0 +1,75 @@
+# Stage 3 - Code vulnerabilities (SAST) + unit tests.
+#   BLOCKING: go vet, go test, vitest, vite build
+#   ADVISORY: gosec, golangci-lint, ESLint (findings go to Security -> Code scanning)
+name: "03 - Code Scan & Tests"
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  backend:
+    name: Backend (vet, test, gosec)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test -race -count=1 ./...
+
+      - name: golangci-lint (advisory)
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        continue-on-error: true
+        with:
+          version: latest
+          working-directory: backend
+          args: --timeout=5m
+
+      - name: gosec SAST (advisory)
+        run: go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0 -no-fail -fmt sarif -out gosec.sarif ./...
+
+      - name: Upload gosec SARIF
+        if: always() && hashFiles('backend/gosec.sarif') != ''
+        continue-on-error: true # fork PRs cannot write security events
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: backend/gosec.sarif
+          category: gosec
+
+  frontend:
+    name: Frontend (lint, test, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --legacy-peer-deps
+
+      - name: ESLint (advisory)
+        continue-on-error: true
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: Build
+        run: npm run build

@@ -1,0 +1,67 @@
+# Stage 7 - Push the scanned images. Runs only on main, only after stage 6 passed.
+#   Docker Hub: always (secrets DOCKERHUB_USERNAME / DOCKERHUB_TOKEN)
+#   Amazon ECR: when repo variable ECR_ENABLED=true (after Phase 4 Terraform).
+#               Auth via GitHub OIDC, so no AWS keys are stored in GitHub.
+name: "07 - Docker Push"
+
+on:
+  workflow_call:
+    inputs:
+      image_tag:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  push:
+    name: Push ${{ matrix.component }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [backend, frontend]
+    env:
+      IMAGE: onkar1817/devboard-${{ matrix.component }}:${{ inputs.image_tag }}
+    steps:
+      - name: Download scanned image
+        uses: actions/download-artifact@v8
+        with:
+          name: image-${{ matrix.component }}
+          path: ${{ runner.temp }}
+
+      - name: Load image
+        run: docker load -i "${{ runner.temp }}/${{ matrix.component }}.tar"
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push to Docker Hub
+        run: docker push "$IMAGE"
+
+      - name: Configure AWS credentials (OIDC)
+        if: vars.ECR_ENABLED == 'true'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: devboard-ci-${{ github.run_id }}
+
+      - name: Log in to Amazon ECR
+        id: ecr
+        if: vars.ECR_ENABLED == 'true'
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
+
+      - name: Push to Amazon ECR
+        if: vars.ECR_ENABLED == 'true'
+        env:
+          ECR_IMAGE: ${{ steps.ecr.outputs.registry }}/devboard-${{ matrix.component }}:${{ inputs.image_tag }}
+        run: |
+          set -euo pipefail
+          docker tag "$IMAGE" "$ECR_IMAGE"
+          docker push "$ECR_IMAGE"

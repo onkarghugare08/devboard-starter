@@ -1,0 +1,57 @@
+# Stage 6 - Container image scan (Trivy). BLOCKING.
+# Gate: any CRITICAL/HIGH that has a fix available fails the pipeline.
+# The full report (incl. MEDIUM and unfixed) goes to Security -> Code scanning.
+name: "06 - Trivy Image Scan"
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  trivy:
+    name: Trivy - ${{ matrix.component }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v7 # for .trivyignore
+
+      - name: Download image artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: image-${{ matrix.component }}
+          path: ${{ runner.temp }}
+
+      - name: Full report (advisory, SARIF)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ runner.temp }}/${{ matrix.component }}.tar
+          format: sarif
+          output: trivy-${{ matrix.component }}.sarif
+          severity: CRITICAL,HIGH,MEDIUM
+          exit-code: "0"
+          trivyignores: .trivyignore
+
+      - name: Upload Trivy SARIF
+        if: always() && hashFiles(format('trivy-{0}.sarif', matrix.component)) != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-${{ matrix.component }}.sarif
+          category: trivy-${{ matrix.component }}
+
+      - name: Gate - CRITICAL/HIGH with a fix (blocking)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          input: ${{ runner.temp }}/${{ matrix.component }}.tar
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore
+          skip-setup-trivy: true

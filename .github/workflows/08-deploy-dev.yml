@@ -1,0 +1,46 @@
+# Stage 8 - GitOps deploy to dev. CI never touches the cluster: it commits the
+# new tag to git and ArgoCD pulls it. Staging/prod are promoted with promote.yml.
+name: "08 - GitOps Deploy (dev)"
+
+on:
+  workflow_call:
+    inputs:
+      image_tag:
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  bump-dev:
+    name: Bump deploy/envs/dev
+    runs-on: ubuntu-latest
+    environment: dev
+    concurrency:
+      group: gitops-main # shared with promote.yml: one writer to main at a time
+      cancel-in-progress: false
+    env:
+      TAG: ${{ inputs.image_tag }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Write the new tag
+        run: |
+          set -euo pipefail
+          ./scripts/gitops-set-image.sh deploy/envs/dev/values.yaml \
+            "onkar1817/devboard-backend:$TAG" \
+            "onkar1817/devboard-frontend:$TAG"
+
+          # Legacy: the live ArgoCD app tracks k8s/eks. Keep it moving until
+          # Phase 6 points ArgoCD at the Helm chart + deploy/envs.
+          sed -i -E "s#(image: onkar1817/devboard-backend):.*#\1:$TAG#" k8s/eks/08-backend-deployment.yml
+          sed -i -E "s#(image: onkar1817/devboard-frontend):.*#\1:$TAG#" k8s/eks/10-frontend-deployment.yml
+
+      - name: Commit and push
+        run: |
+          ./scripts/gitops-commit.sh \
+            "chore(gitops): deploy $TAG to dev [skip ci]" \
+            deploy/envs/dev/values.yaml \
+            k8s/eks/08-backend-deployment.yml \
+            k8s/eks/10-frontend-deployment.yml
