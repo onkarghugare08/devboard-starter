@@ -1,0 +1,78 @@
+{{- if .Values.networkPolicy.enabled }}
+# Ingress allow-list for this namespace. Anything not listed is dropped:
+#   Envoy (gateway ns) -> frontend :4173 -> backend :8080 -> postgres :5432
+# Egress stays open: the backend calls Ollama in another namespace, the schema
+# Job and backend reach RDS, and everything needs DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "devboard.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: frontend-from-gateway
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "devboard.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: devboard-frontend
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.gatewayNamespace }}
+      ports:
+        - port: {{ .Values.frontend.containerPort }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backend-from-frontend
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "devboard.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: devboard-backend
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: devboard-frontend
+      ports:
+        - port: {{ .Values.backend.containerPort }}
+{{- if eq .Values.database.mode "inCluster" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-from-backend
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "devboard.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: devboard-postgres
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: devboard-backend
+      ports:
+        - port: 5432
+{{- end }}
+{{- end }}

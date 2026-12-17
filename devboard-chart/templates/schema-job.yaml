@@ -1,0 +1,83 @@
+{{- if eq .Values.database.mode "external" }}
+# Loads the schema (and seed) into an external database such as RDS, which
+# starts empty. The SQL is idempotent, so it runs on every sync/upgrade.
+#
+# Argo CD: a Sync hook in wave -1, after the ExternalSecret and the SQL
+# ConfigMap (wave -2) and before the backend rolls out (wave 0).
+# Plain Helm: a post-install/post-upgrade hook (Argo CD ignores these when its
+# own hook annotation is present).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: devboard-schema
+  namespace: {{ .Values.namespace }}
+  labels:
+    app: devboard-schema
+    {{- include "devboard.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/sync-wave: "-1"
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: {{ .Values.database.schemaJob.backoffLimit }}
+  activeDeadlineSeconds: 300
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        app: devboard-schema
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: psql
+          image: {{ .Values.database.schemaJob.image }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              for f in /sql/*.sql; do
+                echo "applying $f"
+                psql "$POSTGRES_URL" -v ON_ERROR_STOP=1 --quiet -f "$f"
+              done
+              echo "schema up to date"
+          env:
+            - name: POSTGRES_URL
+              valueFrom:
+                secretKeyRef:
+                  name: devboard-secrets
+                  key: POSTGRES_URL
+            - name: HOME
+              value: /tmp
+          volumeMounts:
+            - name: sql
+              mountPath: /sql
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+      volumes:
+        - name: sql
+          configMap:
+            name: postgres-init
+        - name: tmp
+          emptyDir: {}
+{{- end }}

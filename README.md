@@ -228,6 +228,13 @@ gitleaks, and a Trivy image scan). Merges to `main` push SHA-tagged images and
 bump `deploy/envs/dev` for ArgoCD. Staging and prod are promoted by hand, with
 an approval step for prod. See [docs/cicd.md](docs/cicd.md).
 
+## On AWS (EKS)
+
+Terraform builds the cluster ([docs/infra.md](docs/infra.md)). Argo CD then deploys
+everything else from git, including `devboard-chart` into `dev` / `staging` / `prod`
+(prod on RDS) and a shared Ollama, all behind one NLB. See
+[docs/gitops-apps.md](docs/gitops-apps.md).
+
 ## Folder layout
 
 ```

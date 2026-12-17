@@ -1,0 +1,46 @@
+# Shared by every EKS environment (dev / staging / prod), on top of values.yaml.
+# Argo CD adds deploy/envs/<env>/values.yaml after this file, and then, for prod
+# on RDS, the database values Terraform passes in (gitops/platform devboard.yaml).
+
+createNamespace: false   # Argo CD creates it (CreateNamespace=true)
+
+gateway:
+  enabled: true          # HTTPRoute on the shared Envoy Gateway NLB
+
+frontend:
+  service:
+    type: ClusterIP      # traffic arrives via the Gateway, not NodePorts
+  resources:
+    requests:
+      cpu: 50m           # HPA percentages are relative to this
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 128Mi
+
+backend:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+# One Ollama for the whole cluster (gitops/platform/templates/ollama.yaml).
+ai:
+  ollamaUrl: http://ollama.ollama.svc.cluster.local:11434
+
+# In-cluster Postgres on EBS gp3 (StorageClass from gitops/platform).
+postgres:
+  storage: 1Gi
+  storageClassName: gp3
+  hostPathPV:
+    enabled: false
+  hardened: true
+
+secrets:
+  source: externalSecret # devboard/<env>/postgres, created by infra/eks/rds.tf
+
+networkPolicy:
+  enabled: true          # enforced by the VPC CNI (enableNetworkPolicy in infra/eks/eks.tf)

@@ -7,12 +7,25 @@ kind: HTTPRoute
 metadata:
   name: devboard
   namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "devboard.labels" . | nindent 4 }}
 spec:
   parentRefs:
     - name: {{ .Values.gateway.name }}
       namespace: {{ .Values.gateway.namespace }}
       sectionName: {{ .Values.gateway.listener | default .Values.namespace }}
   rules:
+    # The assistant streams its answer, which can take minutes on CPU-only
+    # Ollama. Envoy's default 15s route timeout would cut the stream.
+    - matches:
+        - path:
+            type: Exact
+            value: /api/chat
+      timeouts:
+        request: {{ .Values.gateway.chatTimeout }}
+      backendRefs:
+        - name: frontend
+          port: {{ .Values.frontend.service.port }}
     - matches:
         - path:
             type: PathPrefix

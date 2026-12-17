@@ -4,11 +4,8 @@
 backend:
   image: onkar1817/devboard-backend:cb39346
 frontend:
-  service:
-    type: ClusterIP # traffic arrives via the Gateway, not NodePorts
   image: onkar1817/devboard-frontend:cb39346
 
-# Expose through the shared Envoy Gateway NLB (listener "staging").
+# Layered on devboard-chart/values.yaml + values-eks.yaml by the Argo CD
+# Application devboard-staging (gitops/platform/templates/devboard.yaml).
 namespace: staging
-gateway:
-  enabled: true

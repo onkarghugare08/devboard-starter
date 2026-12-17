@@ -5,6 +5,11 @@ cluster:
   region: ap-south-1
   vpcId: vpc-00000000000000000
 
+# Prod database (RDS), set by Terraform. Empty = prod uses an in-cluster Postgres.
+rds:
+  host: ""
+  secretArn: ""
+
 # Argo CD UI exposure (ALB). Also set by Terraform.
 argocd:
   allowedCidrs: ["0.0.0.0/0"]
@@ -18,6 +23,17 @@ gateway:
     staging: 8081
     dev: 8082
 
+# DevBoard Applications (templates/devboard.yaml), one per namespace.
+devboard:
+  enabled: true
+  envs: [dev, staging, prod]
+
+# Shared Ollama for the AI assistant (templates/ollama.yaml).
+ollama:
+  enabled: true
+  model: qwen2.5:1.5b
+  storage: 10Gi
+
 repo:
   url: https://github.com/onkarghugare08/devboard-starter.git
   targetRevision: main
@@ -28,3 +44,4 @@ charts:
   clusterAutoscaler: 9.61.0
   envoyGateway: v1.10.1
   externalSecrets: 2.15.0
+  ollama: 1.98.0          # https://helm.otwld.com (Ollama 0.40.23)

@@ -1,4 +1,11 @@
+# DevBoard chart defaults. These target Kind (`helm install` by hand).
+# EKS layers two more files on top (see gitops/platform/templates/devboard.yaml):
+#   values-eks.yaml                   - shared by dev / staging / prod on EKS
+#   deploy/envs/<env>/values.yaml     - image tags + per-env differences
+
 namespace: devboard
+# Kind: the chart creates the namespace. On EKS, Argo CD creates it (CreateNamespace=true).
+createNamespace: true
 
 frontend:
   image: onkar1817/devboard-frontend:latest
@@ -15,14 +22,19 @@ frontend:
     limits:
       cpu: 250m
       memory: 128Mi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 70
 
 # Public exposure through the shared Envoy Gateway (NLB) on EKS.
-# Off by default so the Kind setup is unchanged.
 gateway:
   enabled: false
   name: devboard
   namespace: envoy-gateway-system
-  listener: ""   # defaults to .Values.namespace (dev / staging / prod)
+  listener: ""          # defaults to .Values.namespace (dev / staging / prod)
+  chatTimeout: 180s     # /api/chat streams tokens for up to CHAT_TIMEOUT (120s); Envoy's default is 15s
 
 backend:
   image: onkar1817/devboard-backend:latest
@@ -37,21 +49,74 @@ backend:
     limits:
       cpu: 250m
       memory: 128Mi
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 4
+    targetCPUUtilizationPercentage: 70
+
+# AI assistant (Phase 2). The backend calls Ollama; it is not part of this chart.
+ai:
+  ollamaUrl: http://ollama:11434
+  model: qwen2.5:1.5b
+  chatMaxConcurrency: "2"
+
+database:
+  # inCluster: a Postgres StatefulSet in this namespace, schema loaded by initdb.
+  # external:  an existing server (RDS in prod); the schema Job loads it.
+  mode: inCluster
+  host: ""              # external only. inCluster always uses the "postgres" Service.
+  port: 5432
+  name: devboard
+  user: postgres        # used by secrets.source=inline. External Secrets take it from AWS.
+  sslmode: disable      # RDS forces TLS: set "require"
+  seed: true            # load demo rows (only when the tasks table is empty)
+  schemaJob:
+    image: postgres:16-alpine
+    backoffLimit: 3
 
 postgres:
   image: postgres:16-alpine
   storage: 0.5Gi
-  pvHostPath: /mnt/pg-data/pgdata
-  pvStorage: 1Gi
   storageClassName: manual
+  # Kind only: a hostPath PersistentVolume for the claim to bind to.
+  hostPathPV:
+    enabled: true
+    path: /mnt/pg-data/pgdata
+    storage: 1Gi
+  # Run as the image's postgres user (uid 70). Off on Kind: hostPath volumes
+  # are root-owned and ignore fsGroup, so a non-root initdb can't write them.
+  hardened: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
 
 config:
-  POSTGRES_USER: postgres
-  POSTGRES_DB: devboard
   PORT: "8080"
 
 secrets:
-  # Never commit a real value here. Pass it at install time:
-  #   helm upgrade --install devboard ./devboard-chart --set secrets.POSTGRES_PASSWORD='...'
-  # (Phase 4 replaces this with AWS Secrets Manager + External Secrets Operator.)
+  # inline:         a Secret rendered from values. Pass the password at install time:
+  #                   helm upgrade --install devboard ./devboard-chart --set secrets.POSTGRES_PASSWORD='...'
+  # externalSecret: External Secrets Operator builds the Secret from AWS Secrets Manager.
+  source: inline
   POSTGRES_PASSWORD: ""
+  externalSecret:
+    store: aws-secrets-manager
+    # A JSON secret with "username" and "password" (both Terraform's and RDS's look like that).
+    # Empty = devboard/<namespace>/postgres. Prod on RDS: the RDS-managed secret ARN.
+    key: ""
+    refreshInterval: 1h
+
+# Pod/container hardening for backend and frontend (Phase 1 finding H4).
+securityContext:
+  enabled: true
+
+# Ingress NetworkPolicies. Only useful with a CNI that enforces them (on EKS:
+# the VPC CNI with enableNetworkPolicy, set in infra/eks/eks.tf).
+networkPolicy:
+  enabled: false
+  # Namespace of the Gateway's Envoy pods, allowed to reach the frontend.
+  gatewayNamespace: envoy-gateway-system

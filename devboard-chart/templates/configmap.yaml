@@ -3,7 +3,31 @@ kind: ConfigMap
 metadata:
   name: devboard-configmap
   namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "devboard.labels" . | nindent 4 }}
 data:
-  POSTGRES_USER: {{ .Values.config.POSTGRES_USER | quote }}
-  POSTGRES_DB: {{ .Values.config.POSTGRES_DB | quote }}
+  POSTGRES_DB: {{ .Values.database.name | quote }}
   PORT: {{ .Values.config.PORT | quote }}
+  OLLAMA_URL: {{ .Values.ai.ollamaUrl | quote }}
+  OLLAMA_MODEL: {{ .Values.ai.model | quote }}
+  CHAT_MAX_CONCURRENCY: {{ .Values.ai.chatMaxConcurrency | quote }}
+---
+# Schema + seed SQL. Mounted into Postgres's initdb (inCluster) or run by the
+# schema Job (external). Both files are safe to run again.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "devboard.labels" . | nindent 4 }}
+  annotations:
+    # The schema Job (a Sync hook, wave -1) mounts this, so create it first.
+    argocd.argoproj.io/sync-wave: "-2"
+data:
+  01_schema.sql: |
+{{ .Files.Get "files/01_schema.sql" | indent 4 }}
+  {{- if .Values.database.seed }}
+  02_seed.sql: |
+{{ .Files.Get "files/02_seed.sql" | indent 4 }}
+  {{- end }}

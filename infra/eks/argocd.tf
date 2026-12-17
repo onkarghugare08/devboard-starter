@@ -1,5 +1,5 @@
 # GitOps bootstrap: Terraform installs ONLY Argo CD and one root Application.
-# Everything else in the cluster (controllers, then the app in Phase 5) is
+# Everything else in the cluster (controllers, Ollama and the app) is
 # synced by Argo CD from git, under gitops/.
 #
 # Terraform knows things git can't (VPC id, role ARNs), so it hands them to the
@@ -17,6 +17,12 @@ locals {
       # Admin console: default to the same CIDRs allowed on the EKS API.
       allowedCidrs   = length(var.argocd_allowed_cidrs) > 0 ? var.argocd_allowed_cidrs : var.api_allowed_cidrs
       certificateArn = var.argocd_certificate_arn
+    }
+    # Prod database. Empty when enable_rds = false: prod then runs an
+    # in-cluster Postgres like dev/staging (gitops/platform devboard.yaml).
+    rds = {
+      host      = var.enable_rds ? aws_db_instance.prod[0].address : ""
+      secretArn = var.enable_rds ? aws_db_instance.prod[0].master_user_secret[0].secret_arn : ""
     }
     repo = {
       url            = var.gitops_repo_url

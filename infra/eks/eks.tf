@@ -42,6 +42,11 @@ module "eks" {
   addons = {
     vpc-cni = {
       before_compute = true
+      # Enforce Kubernetes NetworkPolicies (devboard-chart networkpolicy.yaml,
+      # Ollama). Without this they are accepted but ignored.
+      configuration_values = jsonencode({
+        enableNetworkPolicy = "true"
+      })
     }
     eks-pod-identity-agent = {
       before_compute = true

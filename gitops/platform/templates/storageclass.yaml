@@ -1,0 +1,18 @@
+# Default StorageClass: encrypted gp3 EBS through the EBS CSI addon (infra/eks).
+# EKS no longer marks its old gp2 class as default, so without this a PVC with
+# no storageClassName (the Ollama chart's) would stay Pending.
+# Used by: in-cluster Postgres (dev/staging, 1 GiB each), Ollama models (10 GiB).
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: gp3
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+    argocd.argoproj.io/sync-wave: "0"
+provisioner: ebs.csi.aws.com
+parameters:
+  type: gp3
+  encrypted: "true"
+volumeBindingMode: WaitForFirstConsumer
+reclaimPolicy: Delete
+allowVolumeExpansion: true

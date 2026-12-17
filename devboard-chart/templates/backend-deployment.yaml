@@ -5,8 +5,11 @@ metadata:
   namespace: {{ .Values.namespace }}
   labels:
     app: devboard-backend
+    {{- include "devboard.labels" . | nindent 4 }}
 spec:
+  {{- if not .Values.backend.autoscaling.enabled }}
   replicas: {{ .Values.backend.replicas }}
+  {{- end }}
   selector:
     matchLabels:
       app: devboard-backend
@@ -14,34 +17,49 @@ spec:
     metadata:
       labels:
         app: devboard-backend
+      annotations:
+        # Roll the pods when the config changes. (A Secret built by External
+        # Secrets isn't rendered here, so it can't be part of this checksum.)
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
+      automountServiceAccountToken: false
+      {{- include "devboard.podSecurityContext" . | nindent 6 }}
       containers:
         - name: devboard-backend
           image: {{ .Values.backend.image }}
           ports:
-            - containerPort: {{ .Values.backend.containerPort }}
+            - name: http
+              containerPort: {{ .Values.backend.containerPort }}
+          envFrom:
+            - configMapRef:
+                name: devboard-configmap
           env:
-            - name: PORT
-              valueFrom:
-                configMapKeyRef:
-                  name: devboard-configmap
-                  key: PORT
-            - name: POSTGRES_PASSWORD
+            - name: POSTGRES_URL
               valueFrom:
                 secretKeyRef:
                   name: devboard-secrets
-                  key: POSTGRES_PASSWORD
-            - name: POSTGRES_USER
-              valueFrom:
-                configMapKeyRef:
-                  name: devboard-configmap
-                  key: POSTGRES_USER
-            - name: POSTGRES_DB
-              valueFrom:
-                configMapKeyRef:
-                  name: devboard-configmap
-                  key: POSTGRES_DB
-            - name: POSTGRES_URL
-              value: postgres://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@postgres:5432/$(POSTGRES_DB)?sslmode=disable
+                  key: POSTGRES_URL
+          # /health doesn't touch the DB: a DB outage must not restart every pod.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+          # The backend waits up to 60s for Postgres before serving.
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          {{- if .Values.securityContext.enabled }}
+          {{- include "devboard.containerSecurityContext" 65532 | nindent 10 }}
+          {{- end }}
           resources:
-{{ toYaml .Values.backend.resources | indent 12 }}
+            {{- toYaml .Values.backend.resources | nindent 12 }}

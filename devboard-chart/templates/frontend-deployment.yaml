@@ -5,8 +5,11 @@ metadata:
   namespace: {{ .Values.namespace }}
   labels:
     app: devboard-frontend
+    {{- include "devboard.labels" . | nindent 4 }}
 spec:
+  {{- if not .Values.frontend.autoscaling.enabled }}
   replicas: {{ .Values.frontend.replicas }}
+  {{- end }}
   selector:
     matchLabels:
       app: devboard-frontend
@@ -15,10 +18,44 @@ spec:
       labels:
         app: devboard-frontend
     spec:
+      automountServiceAccountToken: false
+      {{- include "devboard.podSecurityContext" . | nindent 6 }}
       containers:
         - name: devboard-frontend
           image: {{ .Values.frontend.image }}
           ports:
-            - containerPort: {{ .Values.frontend.containerPort }}
+            - name: http
+              containerPort: {{ .Values.frontend.containerPort }}
+          env:
+            # Rendered into the nginx config at start (frontend/nginx/default.conf.template).
+            - name: BACKEND_URL
+              value: http://backend:{{ .Values.backend.service.port }}
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+          {{- if .Values.securityContext.enabled }}
+          {{- include "devboard.containerSecurityContext" 101 | nindent 10 }}
+          {{- end }}
+          volumeMounts:
+            # Read-only root: nginx's entrypoint writes the rendered config to
+            # conf.d, and nginx-unprivileged keeps its pid and caches in /tmp.
+            - name: nginx-conf
+              mountPath: /etc/nginx/conf.d
+            - name: tmp
+              mountPath: /tmp
           resources:
-{{ toYaml .Values.frontend.resources | indent 12 }}
+            {{- toYaml .Values.frontend.resources | nindent 12 }}
+      volumes:
+        - name: nginx-conf
+          emptyDir:
+            sizeLimit: 1Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

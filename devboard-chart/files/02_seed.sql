@@ -7,6 +7,11 @@ INSERT INTO projects (id, name, description, owner_id) VALUES
     (2, 'Marketing Site', 'Landing page + launch blog', 1)
 ON CONFLICT (id) DO NOTHING;
 
+-- Only seed tasks into an empty table: the schema Job re-runs this file on
+-- every sync, and tasks have no natural key to ON CONFLICT on.
+DO $$
+BEGIN
+IF NOT EXISTS (SELECT 1 FROM tasks) THEN
 INSERT INTO tasks (title, description, project_id, assignee_id, status, priority, due_date) VALUES
     ('Design the task schema',     'projects, tasks, statuses',     1, 1, 'done',        'high',   '2026-05-05'),
     ('Build the kanban board',     'drag and drop columns',         1, 2, 'in_progress', 'high',   '2026-06-18'),
@@ -18,7 +23,9 @@ INSERT INTO tasks (title, description, project_id, assignee_id, status, priority
     ('Ship the v1 release',        'tag and announce',              1, 1, 'todo',        'high',   '2026-06-30'),
     ('Draft the launch blog post', '',                              2, 2, 'in_progress', 'medium', '2026-06-22'),
     ('Hero illustration',          '',                              2, 3, 'todo',        'low',    NULL);
+END IF;
+END
+$$;
 
 -- Keep the projects sequence past the explicit ids we inserted.
 SELECT setval('projects_id_seq', (SELECT MAX(id) FROM projects));
-

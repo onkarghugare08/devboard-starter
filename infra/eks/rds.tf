@@ -1,6 +1,7 @@
 # Databases
 #   prod          -> RDS PostgreSQL 16 (managed backups, encrypted, private)
-#   dev / staging -> in-cluster Postgres StatefulSet (Phase 5); its password
+#   dev / staging -> in-cluster Postgres StatefulSet (also prod when
+#                    enable_rds = false); its password
 #                    lives in Secrets Manager here, so nothing secret is in git.
 #
 # External Secrets Operator (pod-identity.tf) syncs these into k8s Secrets.
@@ -105,7 +106,8 @@ resource "aws_db_instance" "prod" {
 # ----------------------------------------------------- dev / staging secrets
 
 resource "random_password" "postgres" {
-  for_each = toset(["dev", "staging"])
+  # prod only needs one when it has no RDS (it then runs in-cluster Postgres).
+  for_each = toset(concat(["dev", "staging"], var.enable_rds ? [] : ["prod"]))
 
   length  = 32
   special = false # avoids URL-escaping headaches in POSTGRES_URL

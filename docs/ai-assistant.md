@@ -67,7 +67,7 @@ dot) until it's ready (green dot).
 
 ## Roadmap (AIOps)
 
-- Phase 5: Ollama on EKS via its Helm chart, on a dedicated node group, with a PVC for models.
+- Phase 5 ✅: Ollama on EKS via its Helm chart (one shared instance, 10 GiB gp3 PVC for models). See [gitops-apps.md](gitops-apps.md).
 - Phase 6: Prometheus metrics (`chat_requests_total`, `chat_duration_seconds`,
   token counts; the backend already logs them per request). Alertmanager
   webhooks send alerts to the assistant for plain-English explanations.

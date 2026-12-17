@@ -3,6 +3,9 @@
 > **Phase 4 update:** the cluster, storage driver, IAM and Argo CD (§1–3, §5 below) are now
 > built with Terraform. See [docs/infra.md](docs/infra.md). The `eksctl`
 > steps are kept for reference only.
+>
+> **Phase 5 update:** the app is now deployed from `devboard-chart` + `deploy/envs/*` by Argo CD
+> Applications in `gitops/platform`. See [docs/gitops-apps.md](docs/gitops-apps.md). `k8s/eks/` is legacy.
 
 This is the same DevBoard app you already ran on Kind (`docs/kubernetes.md`),
 now on a real AWS EKS cluster, with **ArgoCD** doing the `kubectl apply`s for

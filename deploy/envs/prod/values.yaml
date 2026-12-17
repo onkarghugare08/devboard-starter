@@ -4,12 +4,18 @@
 # Do not edit the image lines by hand: git history here IS the deploy log.
 backend:
   image: onkar1817/devboard-backend:cb39346
+  # At least two replicas, scaled on CPU, with a PodDisruptionBudget.
+  autoscaling:
+    enabled: true
 frontend:
-  service:
-    type: ClusterIP # traffic arrives via the Gateway, not NodePorts
   image: onkar1817/devboard-frontend:cb39346
+  autoscaling:
+    enabled: true
 
-# Expose through the shared Envoy Gateway NLB (listener "prod").
+# Layered on devboard-chart/values.yaml + values-eks.yaml by the Argo CD
+# Application devboard-prod (gitops/platform/templates/devboard.yaml).
 namespace: prod
-gateway:
-  enabled: true
+
+# On RDS (enable_rds = true), Terraform passes database.mode=external, the host
+# and sslmode=require, plus the RDS-managed secret ARN. Without RDS, prod gets
+# an in-cluster Postgres like dev and staging.

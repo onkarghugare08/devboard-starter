@@ -1,0 +1,87 @@
+{{- if .Values.devboard.enabled }}
+# The DevBoard app itself: one Argo CD Application per environment, all from
+# devboard-chart, with three layers of values:
+#
+#   devboard-chart/values.yaml          chart defaults (Kind)
+#   devboard-chart/values-eks.yaml      shared EKS settings
+#   deploy/envs/<env>/values.yaml       image tags (written by CI / promote.yml)
+#   + prod on RDS: database values from Terraform (GitOps bridge, never in git)
+#
+# Wave 3: after External Secrets + its ClusterSecretStore (0-1) and the
+# Gateway (2) that the HTTPRoutes attach to.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: devboard
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  description: DevBoard app environments
+  # Only this repo, and only into the env namespaces: a bad values file can't
+  # deploy into kube-system or pull charts from elsewhere.
+  sourceRepos:
+    - {{ .Values.repo.url }}
+  destinations:
+    {{- range .Values.devboard.envs }}
+    - server: https://kubernetes.default.svc
+      namespace: {{ . }}
+    {{- end }}
+  # The only cluster-scoped object allowed is the env Namespace (CreateNamespace).
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+{{- range $env := .Values.devboard.envs }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: devboard-{{ $env }}
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: devboard
+  sources:
+    - repoURL: {{ $.Values.repo.url }}
+      targetRevision: {{ $.Values.repo.targetRevision }}
+      path: devboard-chart
+      helm:
+        releaseName: devboard
+        valueFiles:
+          - values-eks.yaml
+          - $values/deploy/envs/{{ $env }}/values.yaml
+        {{- if and (eq $env "prod") $.Values.rds.host }}
+        valuesObject:
+          database:
+            mode: external
+            host: {{ $.Values.rds.host }}
+            sslmode: require
+          secrets:
+            externalSecret:
+              key: {{ $.Values.rds.secretArn | quote }}
+        {{- end }}
+    # Same repo again, only so the valueFiles above can reference deploy/envs.
+    - repoURL: {{ $.Values.repo.url }}
+      targetRevision: {{ $.Values.repo.targetRevision }}
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ $env }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - ServerSideApply=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 15s
+        factor: 2
+        maxDuration: 3m
+{{- end }}
+{{- end }}

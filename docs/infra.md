@@ -22,7 +22,10 @@ gitops/
     ├── cluster-secret-store.yaml   (ESO -> AWS Secrets Manager)
     ├── envoy-gateway.yaml          (Gateway API + Envoy Gateway, Helm OCI chart)
     ├── gateway.yaml                (shared app Gateway -> internet-facing NLB)
-    └── argocd-ingress.yaml         (Argo CD UI -> internet-facing ALB)
+    ├── argocd-ingress.yaml         (Argo CD UI -> internet-facing ALB)
+    ├── storageclass.yaml           (default gp3, encrypted)            Phase 5
+    ├── ollama.yaml                 (shared LLM, ns ollama)              Phase 5
+    └── devboard.yaml               (AppProject + devboard-dev/staging/prod) Phase 5
 ```
 
 ## Public endpoints (both internet-facing)
@@ -56,8 +59,8 @@ kubectl -n argocd get ingress argocd-server -o jsonpath='{.status.loadBalancer.i
 kubectl -n envoy-gateway-system get gateway devboard -o jsonpath='{.status.addresses[0].value}'
 ```
 
-The app routes go live when the per-env Applications are added in Phase 5. Until
-then the NLB answers 404 (Envoy is up, but no routes are attached).
+Phase 5 attaches the app routes ([gitops-apps.md](gitops-apps.md)). If the NLB
+answers 404, Envoy is up but that env's HTTPRoute isn't attached yet.
 
 ## GitOps bootstrap (Argo CD)
 
@@ -75,8 +78,8 @@ terraform apply
               controller                                                    aws-secrets-manager
                  (Pod Identity roles from pod-identity.tf: no keys anywhere)
 
-Phase 5 adds Applications for devboard in the dev / staging / prod namespaces,
-using deploy/envs/<env>/values.yaml, which CI and promote.yml already write.
+Phase 5 adds Ollama and the devboard-dev / staging / prod Applications, using
+deploy/envs/<env>/values.yaml, which CI and promote.yml write. See gitops-apps.md.
 ```
 
 Terraform knows things git can't, like the VPC id. It passes them to the root
@@ -127,6 +130,7 @@ Rough on-demand prices for **ap-south-1**, Dec 2026. Check the AWS Pricing Calcu
 | Node EBS 2 × 40 GiB gp3 | 0.01 | 7 |
 | RDS db.t4g.micro + 20 GiB | 0.025 | 18 |
 | KMS key, 3 secrets, logs, ECR | — | ~4 |
+| EBS for PVCs: Ollama 10 GiB + 2 × 1 GiB Postgres (Phase 5) | — | ~1 |
 | ALB for Argo CD (+ LCUs) | 0.025 | 18 |
 | NLB for the app (+ LCUs) | 0.025 | 18 |
 | **Total** | **≈ 0.31** | **≈ 225** |
@@ -167,7 +171,11 @@ kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.pas
 # 5. turn on ECR in CI (GitHub → Settings → Secrets and variables → Variables)
 #    ECR_ENABLED=true  AWS_REGION=ap-south-1  AWS_ROLE_ARN=$(terraform output -raw github_actions_role_arn)
 
-# 6. end of day: delete load balancers first. The LB Controller creates them
+# 6. end of day: delete the app Applications (their PVCs are EBS volumes) and
+#    load balancers first.
+kubectl -n argocd delete application devboard-dev devboard-staging devboard-prod ollama
+kubectl get pvc -A                                              # wait until empty
+#    Then the load balancers. The LB Controller creates them
 #    outside Terraform, and they would block deleting the VPC.
 kubectl get ingress,svc -A | grep -iE 'ingress|LoadBalancer'   # delete these (or their Argo CD apps)
 aws elbv2 describe-load-balancers --region ap-south-1 --query 'LoadBalancers[].LoadBalancerName'   # wait until empty
@@ -176,7 +184,7 @@ terraform destroy
 
 If your IP changes, the API will time out. Update `api_allowed_cidrs` and `terraform apply`.
 
-## Things the app must change for prod (Phase 5)
+## Things the app must change for prod (done in Phase 5, see [gitops-apps.md](gitops-apps.md))
 
 - **TLS to RDS**: `rds.force_ssl=1`, so the prod `POSTGRES_URL` needs `sslmode=require`. Compose uses `sslmode=disable`.
 - **RDS user**: the master user is `devboard_admin`. Its password comes from the RDS-managed secret (`terraform output rds_master_secret_arn`) through External Secrets. A dedicated least-privilege app user is a later improvement.

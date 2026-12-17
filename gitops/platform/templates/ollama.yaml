@@ -1,0 +1,87 @@
+{{- if .Values.ollama.enabled }}
+# Self-hosted LLM for the AI assistant (Phase 2), shared by dev/staging/prod.
+# One instance instead of three saves ~2 GiB of RAM per environment on 8 GiB
+# Spot nodes. No paid LLM API. The backend's OLLAMA_URL points here
+# (devboard-chart/values-eks.yaml). CPU-only: answers take a few seconds.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: ollama
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://helm.otwld.com/
+    chart: ollama
+    targetRevision: {{ .Values.charts.ollama | quote }}
+    helm:
+      valuesObject:
+        ollama:
+          # Pulled into the PVC at startup; a no-op once it's there.
+          models:
+            pull:
+              - {{ .Values.ollama.model }}
+        extraEnv:
+          - name: OLLAMA_KEEP_ALIVE
+            value: 30m          # keep the model in RAM between questions
+          - name: OLLAMA_NUM_PARALLEL
+            value: "2"          # matches the backend's CHAT_MAX_CONCURRENCY
+        persistentVolume:
+          enabled: true
+          size: {{ .Values.ollama.storage }}
+          storageClass: gp3
+        resources:
+          requests:
+            cpu: "1"
+            memory: 2Gi
+          limits:
+            memory: 4Gi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        # The model pull on first start can take a few minutes.
+        livenessProbe:
+          initialDelaySeconds: 120
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: ollama
+  {{- include "platform.syncPolicy" . | nindent 2 }}
+---
+# Created here (not only by CreateNamespace) so the NetworkPolicy below never
+# races the ollama Application for it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ollama
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+---
+# Ollama has no auth: only the DevBoard backends may call it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ollama-from-backends
+  namespace: ollama
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: {{ .Values.devboard.envs | toJson }}
+          podSelector:
+            matchLabels:
+              app: devboard-backend
+      ports:
+        - port: 11434
+{{- end }}
