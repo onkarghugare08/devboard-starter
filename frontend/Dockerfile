@@ -1,34 +1,30 @@
-# Stage 1 — build the app
-FROM dhi.io/node:26-dev AS build
+# syntax=docker/dockerfile:1
+
+# ---- Stage 1: build the static bundle ----
+FROM node:24-alpine AS build
 
 WORKDIR /app
 
-COPY package*.json ./
-
-RUN npm install --legacy-peer-deps
-
-# Install vite explicitly if not already in package.json
-RUN npm list vite > /dev/null 2>&1 || npm install --no-save vite@5.4.11
+COPY package.json package-lock.json ./
+RUN npm ci --legacy-peer-deps
 
 COPY . .
-
 RUN npm run build
 
-# Stage 2 — distroless runtime (minimal, secure)
-FROM dhi.io/node:26
+# ---- Stage 2: serve static files with unprivileged nginx ----
+# No Node.js, no node_modules, no dev server at runtime. Runs as UID 101.
+FROM nginxinc/nginx-unprivileged:1.31-alpine
 
-WORKDIR /app
+# The upstream tag can lag Alpine security fixes, so pull patched OS packages
+# at build time (rebuilt on every CI run).
+USER root
+RUN apk upgrade --no-cache
 
-# Copy built files from builder
-COPY --from=build /app/dist ./dist
+# Where /api/* is proxied to. Override per environment if the Service name differs.
+ENV BACKEND_URL=http://backend:8080
 
-# Copy all node_modules from builder (includes vite)
-COPY --from=build /app/node_modules ./node_modules
+COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
+COPY --from=build /app/dist /usr/share/nginx/html
 
-COPY vite.preview.config.js ./vite.config.js
-
+USER 101
 EXPOSE 4173
-
-# Use exec form for proper signal handling
-ENTRYPOINT ["node", "--no-warnings"]
-CMD ["./node_modules/.bin/vite", "preview", "--host", "0.0.0.0", "--port", "4173"]

@@ -223,7 +223,10 @@ func updateTask(c *gin.Context) {
 	}
 	args = append(args, id)
 
-	query := "UPDATE tasks SET " + join(sets, ", ") +
+	// Column names come only from the `allowed` whitelist above and every value
+	// is a $n placeholder, so this concatenation is not injectable.
+	query := "UPDATE tasks SET " + join(sets, ", ") + // #nosec G202 -- whitelisted columns, parameterized values
+
 		" WHERE id=$" + strconv.Itoa(i) + taskReturning
 	row := db.QueryRow(query, args...)
 	task, err := scanTask(row)

@@ -195,6 +195,37 @@ Open **https://localhost:8080** — user `admin`, password from above.
 
 ---
 
+## 5b. Create the database Secret (it is not in git)
+
+`k8s/eks/` no longer contains a Secret manifest. A committed password,
+even base64-encoded, is readable by anyone with the repo. Create it by hand
+before ArgoCD syncs (Phase 4 replaces this with AWS Secrets Manager +
+External Secrets Operator):
+
+```bash
+kubectl create namespace devboard --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n devboard create secret generic devboard-secrets \
+  --from-literal=POSTGRES_PASSWORD="$(openssl rand -base64 24)"
+```
+
+> **Already running a cluster that got the Secret from git?** ArgoCD has
+> `prune: true`, so once the file is gone from `main` it **deletes the live
+> Secret**. Do these steps in this order:
+>
+> 1. Before pushing, stop ArgoCD from pruning it:
+>    `kubectl -n devboard annotate secret devboard-secrets argocd.argoproj.io/sync-options=Prune=false --overwrite`
+> 2. Push. ArgoCD stops tracking the Secret but leaves it in place.
+> 3. Rotate the leaked password. Postgres keeps the password it was
+>    initialised with, so change it in both places:
+>    ```bash
+>    NEW="$(openssl rand -base64 24)"
+>    kubectl -n devboard exec -it statefulset/postgres -- psql -U postgres -c "ALTER USER postgres PASSWORD '$NEW';"
+>    kubectl -n devboard create secret generic devboard-secrets --from-literal=POSTGRES_PASSWORD="$NEW" --dry-run=client -o yaml | kubectl apply -f -
+>    kubectl -n devboard rollout restart deployment/backend-deployment
+>    ```
+
+---
+
 ## 6. Point ArgoCD at this repo
 
 Apply this directly (it's cluster bootstrapping, not app state, so it isn't

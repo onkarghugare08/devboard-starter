@@ -230,8 +230,9 @@ config:
   PORT: "8080"
 
 secrets:
-  # base64 for "onkar03" — replace for real environments, this is a demo password
-  POSTGRES_PASSWORD: b25rYXIwMw==
+  # Never commit a real value. Pass it at install time:
+  #   helm upgrade --install devboard ./devboard-chart --set secrets.POSTGRES_PASSWORD='...'
+  POSTGRES_PASSWORD: ""
 ```
 
 ### 4.4 `templates/namespace.yaml`
@@ -262,8 +263,9 @@ kind: Secret
 metadata:
   name: devboard-secrets
   namespace: {{ .Values.namespace }}
-data:
-  POSTGRES_PASSWORD: {{ .Values.secrets.POSTGRES_PASSWORD }}
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: {{ required "secrets.POSTGRES_PASSWORD is required (use --set)" .Values.secrets.POSTGRES_PASSWORD | quote }}
 ```
 
 ### 4.7 `templates/postgres-init-configmap.yaml`

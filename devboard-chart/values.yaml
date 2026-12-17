@@ -43,5 +43,7 @@ config:
   PORT: "8080"
 
 secrets:
-  # base64 for "onkar03" — replace for real environments, this is a demo password
-  POSTGRES_PASSWORD: b25rYXIwMw==
+  # Never commit a real value here. Pass it at install time:
+  #   helm upgrade --install devboard ./devboard-chart --set secrets.POSTGRES_PASSWORD='...'
+  # (Phase 4 replaces this with AWS Secrets Manager + External Secrets Operator.)
+  POSTGRES_PASSWORD: ""

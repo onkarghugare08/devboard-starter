@@ -1,0 +1,44 @@
+# Rendered at container start by the nginx image's envsubst entrypoint.
+# Only ${BACKEND_URL} is substituted; nginx's own $vars are left alone.
+server {
+    listen 4173;
+    server_name _;
+    server_tokens off;
+
+    root /usr/share/nginx/html;
+    index index.html;
+
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    # Liveness/readiness probe target. It doesn't touch the backend.
+    location = /healthz {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # /api/* -> backend, with the /api prefix stripped (same as the old vite proxy).
+    location /api/ {
+        proxy_pass ${BACKEND_URL}/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        client_max_body_size 1m;
+    }
+
+    # Hashed build assets never change, so cache them hard.
+    location /assets/ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+        add_header X-Content-Type-Options "nosniff" always;
+    }
+
+    # SPA fallback: unknown paths go to index.html so React Router handles them.
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+}

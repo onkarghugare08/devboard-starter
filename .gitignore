@@ -15,3 +15,8 @@ dist/
 
 # claude's personal scratch notes (local only)
 CLAUDE.md
+
+# Never commit real Kubernetes Secret manifests — create them out-of-band
+# (kubectl create secret / External Secrets Operator). See README_EKS.md.
+k8s/**/*secret*.yml
+k8s/**/*secret*.yaml
