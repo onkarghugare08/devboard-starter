@@ -274,8 +274,10 @@ Each phase is one commit on `main`, built on the previous one:
     │ 03 code scan + tests (go vet/test, golangci-lint, gosec, eslint, vitest)  │
     │ 04 Dockerfile lint (hadolint)  05 build images  06 Trivy image scan       │
     │ ── a pull request stops here: every gate must pass to merge ──            │
-    │ 07 push  onkar1817/devboard-{backend,frontend}:<git-sha>  (+ ECR if on)   │
-    │ 08 deploy-dev: write that tag into deploy/envs/dev/values.yaml, commit    │
+    │ 07 push  devboard-{backend,frontend}:<git-sha>  to Docker Hub,            │
+    │          and to Amazon ECR when ECR_ENABLED=true                          │
+    │ 08 deploy-dev: write that image into deploy/envs/dev/values.yaml, commit  │
+    │          (the ECR image when ECR_REGISTRY is set, else Docker Hub)        │
     └───────────────────────────────────────────────────────────────────────────┘
                 │ (a git commit, not a kubectl command)
  3. Argo CD (in the cluster) notices the commit within ~3 min
@@ -286,7 +288,7 @@ Each phase is one commit on `main`, built on the previous one:
  4. You test on  http://<NLB>:8082  (dev)
                 │
  5. Promote: Actions → promote.yml → target=staging
-    re-scans dev's images, copies their tags to deploy/envs/staging ──► Argo CD ──► http://<NLB>:8081
+    re-scans dev's images, copies the same image refs to deploy/envs/staging ──► Argo CD ──► http://<NLB>:8081
                 │
  6. Promote: target=prod (needs approval on the 'prod' GitHub Environment)
     ──► Argo CD ──► namespace prod on RDS, autoscaled  ──► http://<NLB>/
@@ -301,8 +303,9 @@ Each phase is one commit on `main`, built on the previous one:
  9. Roll back = revert the commit in deploy/envs/<env>/values.yaml (Argo CD syncs it)
 ```
 
-The same artifact moves through every environment: the image tag built and
-scanned once in CI is the one that reaches prod. Nothing is `kubectl apply`-ed by
+The same artifact moves through every environment: the image built and
+scanned once in CI is the one that reaches prod. On EKS, the nodes pull it from
+**Amazon ECR** in the same region. Kind pulls the Docker Hub copy. Nothing is `kubectl apply`-ed by
 hand, and the cluster always matches git (Argo CD self-heals manual edits).
 
 ### What runs where on AWS
@@ -323,6 +326,8 @@ hand, and the cluster always matches git (Argo CD self-heals manual edits).
  │ ollama        one shared LLM for all envs (10 GiB model volume)                  │
  │ monitoring    Prometheus · Alertmanager · Grafana · Loki · Alloy                 │
  └──────────────────────────────────────────────────────────────────────────────────┘
+   nodes pull app images from Amazon ECR (devboard-backend / devboard-frontend)
+   region us-west-2 · 2-3 × m7i-flex.large on-demand · CI reaches AWS via GitHub OIDC
 ```
 
 ---
@@ -338,7 +343,8 @@ bump `deploy/envs/dev`. Staging and prod are promoted by hand with
 GitHub setup: secrets `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`. Images go to Docker Hub,
 and that's what Kind pulls. On EKS, set the variables `ECR_ENABLED=true`, `AWS_REGION`,
 `AWS_ROLE_ARN` and `ECR_REGISTRY` (Terraform outputs). CI then pushes to Amazon ECR too
-and deploys from ECR. See [docs/cicd.md](docs/cicd.md#enabling-ecr-after-phase-4).
+and deploys from ECR. Go is pinned with `toolchain go1.27.5` in `backend/go.mod`, so CI
+tests and scans the same Go the image is built with. See [docs/cicd.md](docs/cicd.md#enabling-ecr-after-phase-4).
 
 ## Run it on AWS (EKS)
 
@@ -362,6 +368,13 @@ $(terraform output -raw kubeconfig_command)
 # 3. Watch Argo CD build everything else from git (~10 min)
 kubectl -n argocd get applications          # all Synced / Healthy
 
+# 3b. Push and deploy images from ECR instead of Docker Hub (once per apply)
+gh variable set ECR_ENABLED  --body true
+gh variable set AWS_REGION   --body us-west-2
+gh variable set AWS_ROLE_ARN --body "$(terraform output -raw github_actions_role_arn)"
+gh variable set ECR_REGISTRY --body "$(terraform output -raw ecr_registry)"
+gh workflow run devsecops-pipeline.yml --ref main   # images -> ECR, dev -> ECR refs
+
 # 4. Open it
 kubectl -n envoy-gateway-system get gateway devboard -o jsonpath='{.status.addresses[0].value}'   # app NLB
 terraform output argocd_access              # Argo CD
@@ -370,6 +383,8 @@ terraform output grafana_access             # Grafana
 # 5. End of the day: delete the apps (their EBS volumes) and load balancers first
 kubectl -n argocd delete application devboard-dev devboard-staging devboard-prod ollama kube-prometheus-stack loki
 terraform destroy
+# ECR repos are destroyed too: next session, re-run step 3b after apply
+# (or `gh variable delete ECR_REGISTRY` to deploy from Docker Hub again)
 ```
 
 Step by step, with checks: [docs/infra.md](docs/infra.md) (runbook) →

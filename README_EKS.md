@@ -13,9 +13,11 @@
 > | DB Secret created with `kubectl` (§5b) | AWS Secrets Manager + External Secrets, nothing in git |
 > | one `devboard` namespace, in-cluster Postgres | `dev` / `staging` / `prod` from `devboard-chart` + `deploy/envs/*`, RDS in prod |
 > | no monitoring | Prometheus, Grafana, Loki, AI alert explanations: [docs/observability.md](docs/observability.md), [docs/aiops.md](docs/aiops.md) |
+> | `ap-south-1`, Spot nodes, images from Docker Hub | **us-west-2**, on-demand **`m7i-flex.large`** (free-tier eligible), images from **Amazon ECR** |
 >
 > CI no longer updates `k8s/eks/` (stage 8 only writes `deploy/envs/dev`), so the image
-> tags in those manifests are frozen. For the end-to-end picture, see
+> tags in those manifests are frozen. Commands below still say `ap-south-1`: that was
+> this guide's region, not the current one. For the end-to-end picture, see
 > [README.md → The whole workflow](README.md#the-whole-workflow-end-to-end).
 
 This is the same DevBoard app you already ran on Kind (`docs/kubernetes.md`),
