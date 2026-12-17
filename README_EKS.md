@@ -16,8 +16,7 @@
 > | `ap-south-1`, Spot nodes, images from Docker Hub | **us-west-2**, on-demand **`m7i-flex.large`** (free-tier eligible), images from **Amazon ECR** |
 >
 > CI no longer updates `k8s/eks/` (stage 8 only writes `deploy/envs/dev`), so the image
-> tags in those manifests are frozen. Commands below still say `ap-south-1`: that was
-> this guide's region, not the current one. For the end-to-end picture, see
+> tags in those manifests are frozen. Commands below use `us-west-2`, the project's region. For the end-to-end picture, see
 > [README.md → The whole workflow](README.md#the-whole-workflow-end-to-end).
 
 This is the same DevBoard app you already ran on Kind (`docs/kubernetes.md`),
@@ -51,14 +50,14 @@ you push to git → ArgoCD notices → applies k8s/eks/* → EKS cluster
   HTTPS) — if you're working from a fork, update `repoURL` in Step 6's
   `Application` manifest to point at your fork instead
 
-**Region used in this walkthrough:** `ap-south-1` (Mumbai). Swap it for
+**Region used in this walkthrough:** `us-west-2` (Oregon). Swap it for
 whichever AWS region you prefer — just keep it consistent across every
 command below, since `eksctl`/`aws` don't infer region from context.
 
-**Cost:** this is real, billable AWS infra, not free-tier. Roughly (ap-south-1,
-on-demand): EKS control plane ~$0.10/hr + 2× `t3.medium` ~$0.084/hr each +
+**Cost:** this is real, billable AWS infra, not free-tier. Roughly (us-west-2,
+on-demand): EKS control plane ~$0.10/hr + 2× `t3.medium` ~$0.042/hr each +
 one NLB ~$0.025/hr + LCUs + a 1Gi gp3 EBS volume (negligible) — call it
-**~$0.30-0.40/hr** total while it's running. Tear it down (§8) when you're
+**~$0.20-0.30/hr** total while it's running. Tear it down (§8) when you're
 done with it for the day.
 
 ---
@@ -78,7 +77,7 @@ versions only — AWS manages the patch/AMI level for you.
 ```bash
 eksctl create cluster \
   --name devboard-eks \
-  --region ap-south-1 \
+  --region us-west-2 \
   --version 1.36 \
   --nodegroup-name devboard-workers \
   --node-type t3.medium \
@@ -100,16 +99,16 @@ Needed so `k8s/eks/06-postgres-statefulset.yml`'s PVC (via `ebs-gp3`
 StorageClass) can dynamically provision a real EBS volume.
 
 ```bash
-eksctl utils associate-iam-oidc-provider --cluster devboard-eks --region ap-south-1 --approve
+eksctl utils associate-iam-oidc-provider --cluster devboard-eks --region us-west-2 --approve
 
 eksctl create iamserviceaccount \
-  --cluster devboard-eks --region ap-south-1 --name ebs-csi-controller-sa --namespace kube-system \
+  --cluster devboard-eks --region us-west-2 --name ebs-csi-controller-sa --namespace kube-system \
   --attach-policy-arn arn:aws:iam::aws:policy/service-role/AmazonEBSCSIDriverPolicy \
   --approve --role-only --role-name AmazonEKS_EBS_CSI_DriverRole
 
 ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
 
-eksctl create addon --cluster devboard-eks --region ap-south-1 --name aws-ebs-csi-driver \
+eksctl create addon --cluster devboard-eks --region us-west-2 --name aws-ebs-csi-driver \
   --service-account-role-arn arn:aws:iam::${ACCOUNT_ID}:role/AmazonEKS_EBS_CSI_DriverRole
 ```
 
@@ -129,14 +128,14 @@ aws iam create-policy --policy-name AWSLoadBalancerControllerIAMPolicy --policy-
 POLICY_ARN="arn:aws:iam::${ACCOUNT_ID}:policy/AWSLoadBalancerControllerIAMPolicy"
 
 eksctl create iamserviceaccount \
-  --cluster devboard-eks --region ap-south-1 --namespace kube-system --name aws-load-balancer-controller \
+  --cluster devboard-eks --region us-west-2 --namespace kube-system --name aws-load-balancer-controller \
   --attach-policy-arn ${POLICY_ARN} \
   --approve
 
 helm repo add eks https://aws.github.io/eks-charts && helm repo update
 helm install aws-load-balancer-controller eks/aws-load-balancer-controller \
   -n kube-system --set clusterName=devboard-eks --set serviceAccount.create=false \
-  --set serviceAccount.name=aws-load-balancer-controller --set region=ap-south-1
+  --set serviceAccount.name=aws-load-balancer-controller --set region=us-west-2
 ```
 
 > **Gotcha hit on this run:** `aws iam create-policy --policy-name

@@ -89,8 +89,8 @@ resource "aws_db_instance" "prod" {
   multi_az               = false # single AZ to stay cheap; flip for real prod
 
   backup_retention_period = 1
-  backup_window           = "19:00-19:30" # UTC = 00:30 IST
-  maintenance_window      = "sun:20:00-sun:21:00"
+  backup_window           = "10:00-10:30"         # UTC = 02:00-02:30 PST (us-west-2 night)
+  maintenance_window      = "sun:11:00-sun:12:00" # 03:00 PST, after the backup
   copy_tags_to_snapshot   = true
 
   deletion_protection       = var.db_deletion_protection
