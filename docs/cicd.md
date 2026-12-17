@@ -72,15 +72,42 @@ To accept a CVE you can't fix yet, add it to `.trivyignore` with an `exp:` date 
 
 ## Enabling ECR (after Phase 4)
 
-The ECR steps are wired up but skipped until you set these repository **variables**:
+By default CI pushes only to Docker Hub, and the cluster pulls from there. That's
+fine for Kind, but on EKS it's better to pull from **Amazon ECR**: images stay inside
+AWS (faster pulls, no Docker Hub rate limits), and ECR scans them on push. The steps
+are wired up, and these repository **variables** switch them on
+(`cd infra/eks` after `terraform apply`):
 
-| Variable | Example |
-|---|---|
-| `ECR_ENABLED` | `true` |
-| `AWS_REGION` | `us-west-2` |
-| `AWS_ROLE_ARN` | `arn:aws:iam::<acct>:role/devboard-github-actions` |
+| Variable | Value | What it turns on |
+|---|---|---|
+| `ECR_ENABLED` | `true` | stage 7 also pushes each scanned image to ECR |
+| `AWS_REGION` | `us-west-2` | |
+| `AWS_ROLE_ARN` | `terraform output -raw github_actions_role_arn` | the role CI assumes through OIDC |
+| `ECR_REGISTRY` | `terraform output -raw ecr_registry` | stage 8 writes **ECR** image refs into `deploy/envs/dev`, so the cluster pulls from ECR |
 
-Auth uses GitHub OIDC (`id-token: write`), so no AWS keys are stored in GitHub. Phase 4's Terraform will create the OIDC provider, the role (trusting only `repo:onkarghugare08/devboard-starter:ref:refs/heads/main`), and the `devboard-backend` / `devboard-frontend` repos with immutable tags and a lifecycle policy.
+```bash
+gh variable set ECR_ENABLED  --body true
+gh variable set AWS_REGION   --body us-west-2
+gh variable set AWS_ROLE_ARN --body "$(terraform output -raw github_actions_role_arn)"
+gh variable set ECR_REGISTRY --body "$(terraform output -raw ecr_registry)"
+```
+
+Then re-run the pipeline on `main` (or push), so the current commit's images land in
+ECR and dev switches to them. Staging and prod switch the next time you promote,
+because promotion copies the exact image ref, registry included. The promote job logs
+in to ECR (same OIDC role, read access) to check and re-scan the images.
+
+- Leave `ECR_REGISTRY` unset to keep deploying from Docker Hub, e.g. after
+  `terraform destroy`, or when you only use Kind. Stage 8 refuses to write ECR refs if
+  `ECR_ENABLED` isn't `true`, so it never points at images that weren't pushed.
+- The EKS nodes can already pull from ECR: the managed node group role has
+  `AmazonEC2ContainerRegistryReadOnly`. No image pull secret is needed.
+- **ECR is gone after `terraform destroy`.** `deploy/envs/*` still point at ECR, so
+  after the next `apply` the images are missing until CI runs again. Before the
+  next session, either re-run the pipeline once (after the apply, because it pushes to
+  the new repos) or unset `ECR_REGISTRY` and let CI write Docker Hub refs.
+
+Auth uses GitHub OIDC (`id-token: write`), so no AWS keys are stored in GitHub. Phase 4's Terraform creates the OIDC provider, the role `devboard-github-ecr-push` (trusting only `repo:onkarghugare08/devboard-starter:ref:refs/heads/main`), and the `devboard-backend` / `devboard-frontend` repos with immutable tags and a lifecycle policy.
 
 > 💰 ECR private storage costs $0.10/GB-month (small amounts are covered by AWS free-plan credits). Our images are ~20–40 MB each, so the lifecycle policy (keep the last ~10) keeps this at roughly zero.
 

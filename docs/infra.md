@@ -188,8 +188,12 @@ kubectl -n argocd get applications          # platform + 3 controllers -> Synced
 kubectl -n argocd port-forward svc/argocd-server 8080:443
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
 
-# 5. turn on ECR in CI (GitHub → Settings → Secrets and variables → Variables)
-#    ECR_ENABLED=true  AWS_REGION=us-west-2  AWS_ROLE_ARN=$(terraform output -raw github_actions_role_arn)
+# 5. turn on ECR in CI: push there AND deploy from there (details: docs/cicd.md)
+gh variable set ECR_ENABLED  --body true
+gh variable set AWS_REGION   --body us-west-2
+gh variable set AWS_ROLE_ARN --body "$(terraform output -raw github_actions_role_arn)"
+gh variable set ECR_REGISTRY --body "$(terraform output -raw ecr_registry)"
+gh workflow run devsecops-pipeline.yml --ref main   # images -> ECR, dev -> ECR refs
 
 # 6. end of day: delete the app Applications (their PVCs are EBS volumes) and
 #    load balancers first.

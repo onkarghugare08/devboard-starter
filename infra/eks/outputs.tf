@@ -32,6 +32,11 @@ output "cluster_name" {
   value       = module.eks.cluster_name
 }
 
+output "ecr_registry" {
+  description = "ECR registry host. Set it as the GitHub repo variable ECR_REGISTRY so CI deploys from ECR."
+  value       = split("/", aws_ecr_repository.app["devboard-backend"].repository_url)[0]
+}
+
 output "ecr_repository_urls" {
   description = "ECR repository URLs by name"
   value       = { for k, r in aws_ecr_repository.app : k => r.repository_url }

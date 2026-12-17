@@ -3,9 +3,11 @@
 #   dev -> staging      (target: staging)
 #   staging -> prod     (target: prod, needs approval on the "prod" Environment)
 #
-# Nothing is rebuilt: the same image tags move forward. Before the commit,
+# Nothing is rebuilt: the same image refs move forward, from whichever
+# registry the source env uses (Docker Hub or Amazon ECR). Before the commit,
 # the images are re-scanned, because a CVE published since the build
-# should stop a promotion.
+# should stop a promotion. ECR images are read through the same GitHub OIDC
+# role stage 7 pushes with (repo variables AWS_ROLE_ARN, AWS_REGION).
 
 name: Promote
 
@@ -26,6 +28,9 @@ jobs:
     name: Plan + re-scan (${{ inputs.target }})
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # OIDC to AWS, only used when the images live in ECR
     outputs:
       backend: ${{ steps.read.outputs.backend }}
       frontend: ${{ steps.read.outputs.frontend }}
@@ -49,6 +54,8 @@ jobs:
           dst="deploy/envs/$TARGET/values.yaml"
           backend=$(yq '.backend.image' "$src")
           frontend=$(yq '.frontend.image' "$src")
+          ecr=false
+          case "$backend $frontend" in *.dkr.ecr.*) ecr=true ;; esac
           changed=true
           if [ "$backend" = "$(yq '.backend.image' "$dst")" ] && [ "$frontend" = "$(yq '.frontend.image' "$dst")" ]; then
             changed=false
@@ -58,6 +65,7 @@ jobs:
             echo "backend=$backend"
             echo "frontend=$frontend"
             echo "changed=$changed"
+            echo "ecr=$ecr"
           } >> "$GITHUB_OUTPUT"
           {
             echo "### Promote $SOURCE -> $TARGET"
@@ -67,6 +75,18 @@ jobs:
             echo "| frontend | \`$frontend\` |"
             [ "$changed" = true ] || echo "_$TARGET already runs these images: nothing to promote._"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Configure AWS credentials (OIDC)
+        if: steps.read.outputs.changed == 'true' && steps.read.outputs.ecr == 'true'
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: devboard-promote-${{ github.run_id }}
+
+      - name: Log in to Amazon ECR
+        if: steps.read.outputs.changed == 'true' && steps.read.outputs.ecr == 'true'
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
 
       - name: Images exist in the registry
         if: steps.read.outputs.changed == 'true'

@@ -335,8 +335,10 @@ gitleaks, hadolint and a Trivy image scan. gosec reports to GitHub code scanning
 bump `deploy/envs/dev`. Staging and prod are promoted by hand with
 `promote.yml`, with an approval step for prod. See [docs/cicd.md](docs/cicd.md).
 
-GitHub setup: secrets `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`. For ECR, also set the
-variables `ECR_ENABLED=true`, `AWS_REGION` and `AWS_ROLE_ARN` (a Terraform output).
+GitHub setup: secrets `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`. Images go to Docker Hub,
+and that's what Kind pulls. On EKS, set the variables `ECR_ENABLED=true`, `AWS_REGION`,
+`AWS_ROLE_ARN` and `ECR_REGISTRY` (Terraform outputs). CI then pushes to Amazon ECR too
+and deploys from ECR. See [docs/cicd.md](docs/cicd.md#enabling-ecr-after-phase-4).
 
 ## Run it on AWS (EKS)
 

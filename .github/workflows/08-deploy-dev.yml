@@ -1,5 +1,10 @@
 # Stage 8 - GitOps deploy to dev. CI never touches the cluster: it commits the
 # new tag to git and ArgoCD pulls it. Staging/prod are promoted with promote.yml.
+#
+# Which registry the cluster pulls from:
+#   repo variable ECR_REGISTRY set (e.g. 123456789012.dkr.ecr.us-west-2.amazonaws.com)
+#     -> Amazon ECR. Stage 7 pushed the same scanned image there (needs ECR_ENABLED=true).
+#   not set -> Docker Hub (onkar1817/...), e.g. for the local Kind cluster.
 name: "08 - GitOps Deploy (dev)"
 
 on:
@@ -22,15 +27,27 @@ jobs:
       cancel-in-progress: false
     env:
       TAG: ${{ inputs.image_tag }}
+      ECR_REGISTRY: ${{ vars.ECR_REGISTRY }}
+      ECR_ENABLED: ${{ vars.ECR_ENABLED }}
     steps:
       - uses: actions/checkout@v7
 
       - name: Write the new tag
         run: |
           set -euo pipefail
+          if [ -n "$ECR_REGISTRY" ]; then
+            # Never point dev at an ECR image that stage 7 did not push.
+            if [ "$ECR_ENABLED" != "true" ]; then
+              echo "::error::ECR_REGISTRY is set but ECR_ENABLED is not 'true', so the image was not pushed to ECR" >&2
+              exit 1
+            fi
+            prefix="$ECR_REGISTRY/devboard"
+          else
+            prefix="onkar1817/devboard"
+          fi
           ./scripts/gitops-set-image.sh deploy/envs/dev/values.yaml \
-            "onkar1817/devboard-backend:$TAG" \
-            "onkar1817/devboard-frontend:$TAG"
+            "$prefix-backend:$TAG" \
+            "$prefix-frontend:$TAG"
 
       - name: Commit and push
         run: |
