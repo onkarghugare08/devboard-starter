@@ -124,7 +124,7 @@ curl -s http://$NLB:8082/api/health     # dev
 (Postgres, Ollama) are EBS volumes outside Terraform:
 
 ```bash
-kubectl -n argocd delete application devboard-dev devboard-staging devboard-prod ollama
+kubectl -n argocd delete application devboard-dev devboard-staging devboard-prod ollama kube-prometheus-stack loki
 kubectl get pvc -A    # wait until empty
 ```
 
@@ -143,4 +143,4 @@ helm upgrade --install devboard devboard-chart --set secrets.POSTGRES_PASSWORD='
   old `POSTGRES_URL` until they restart. RDS rotates every 7 days. A daily teardown
   never hits that, but a long-lived cluster would need Stakater Reloader (or a restart) after rotation.
 - The prod app connects as the RDS master user. A least-privilege app role is a later improvement.
-- CI stage 8 still bumps the legacy `k8s/eks` manifests as well. Phase 6 removes that.
+- Metrics, logs, dashboards and alerts: see [observability.md](observability.md) (Phase 6).

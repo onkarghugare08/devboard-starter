@@ -233,7 +233,8 @@ an approval step for prod. See [docs/cicd.md](docs/cicd.md).
 Terraform builds the cluster ([docs/infra.md](docs/infra.md)). Argo CD then deploys
 everything else from git, including `devboard-chart` into `dev` / `staging` / `prod`
 (prod on RDS) and a shared Ollama, all behind one NLB. See
-[docs/gitops-apps.md](docs/gitops-apps.md).
+[docs/gitops-apps.md](docs/gitops-apps.md). Prometheus, Grafana, Loki and the
+DevBoard dashboard and alerts are described in [docs/observability.md](docs/observability.md).
 
 ## Folder layout
 

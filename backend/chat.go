@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -101,6 +102,10 @@ func registerChat(r *gin.Engine) {
 }
 
 func chatHandler(c *gin.Context) {
+	// Every return path sets outcome; it is counted once, here.
+	outcome := "invalid"
+	defer func() { chatRequests.WithLabelValues(outcome).Inc() }()
+
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxChatBodyBytes)
 	var req chatRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -120,8 +125,10 @@ func chatHandler(c *gin.Context) {
 	// Fail fast when saturated rather than piling requests onto a CPU model.
 	select {
 	case chatSlots <- struct{}{}:
-		defer func() { <-chatSlots }()
+		chatInflight.Inc()
+		defer func() { <-chatSlots; chatInflight.Dec() }()
 	default:
+		outcome = "busy"
 		c.JSON(http.StatusTooManyRequests, gin.H{"error": "the assistant is busy, try again in a moment"})
 		return
 	}
@@ -131,6 +138,7 @@ func chatHandler(c *gin.Context) {
 
 	projectData, err := loadChatContext(ctx, req.ProjectID)
 	if err != nil {
+		outcome = "db_error"
 		fail(c, err)
 		return
 	}
@@ -150,10 +158,12 @@ func chatHandler(c *gin.Context) {
 		// Ollama sends headers only once the model is loaded, so a cold start
 		// (model paged out of RAM) can hit the deadline here, before streaming.
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			outcome = "warming_up"
 			log.Printf("[chat] ERROR ollama timed out before responding (model loading?): %v", err)
 			c.JSON(http.StatusGatewayTimeout, gin.H{"error": "the assistant is warming up, please try again in a minute"})
 			return
 		}
+		outcome = "unavailable"
 		log.Printf("[chat] ERROR ollama unreachable: %v", err)
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "the AI assistant is unavailable right now"})
 		return
@@ -162,6 +172,7 @@ func chatHandler(c *gin.Context) {
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		outcome = "upstream_error"
 		log.Printf("[chat] ERROR ollama status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(body)))
 		msg := "the AI assistant failed to respond"
 		if resp.StatusCode == http.StatusNotFound {
@@ -177,7 +188,7 @@ func chatHandler(c *gin.Context) {
 	c.Status(http.StatusOK)
 
 	var evalTokens, promptTokens int
-	outcome := streamOllama(resp.Body, func(chunk ollamaChunk) {
+	streamErr := streamOllama(resp.Body, func(chunk ollamaChunk) {
 		if chunk.Message.Content != "" {
 			writeNDJSON(c, gin.H{"delta": chunk.Message.Content})
 		}
@@ -187,17 +198,27 @@ func chatHandler(c *gin.Context) {
 	})
 
 	switch {
-	case outcome == nil:
+	case streamErr == nil:
+		outcome = "ok"
 		writeNDJSON(c, gin.H{"done": true})
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		outcome = "stream_timeout"
 		writeNDJSON(c, gin.H{"error": "the assistant took too long to answer"})
 	case c.Request.Context().Err() != nil:
 		// Client went away (Stop button / closed panel); nothing to write.
+		outcome = "client_cancel"
 	default:
+		outcome = "stream_error"
 		writeNDJSON(c, gin.H{"error": "the assistant stopped unexpectedly"})
 	}
-	log.Printf("[chat] project=%d model=%s duration=%s prompt_tokens=%d output_tokens=%d err=%v",
-		req.ProjectID, chatCfg.model, time.Since(start).Round(time.Millisecond), promptTokens, evalTokens, outcome)
+	elapsed := time.Since(start)
+	chatDuration.Observe(elapsed.Seconds())
+	chatTokens.WithLabelValues("prompt").Add(float64(promptTokens))
+	chatTokens.WithLabelValues("output").Add(float64(evalTokens))
+	// Structured, so Loki/Grafana can filter on outcome or sum tokens.
+	slog.Info("chat", "project_id", req.ProjectID, "model", chatCfg.model, "outcome", outcome,
+		"duration_ms", elapsed.Milliseconds(), "prompt_tokens", promptTokens, "output_tokens", evalTokens,
+		"error", errString(streamErr))
 }
 
 // streamOllama reads Ollama's NDJSON stream, calling onChunk for each line.
@@ -412,4 +433,11 @@ func truncateRunes(s string, n int) string {
 // oneLine flattens newlines so one task stays on one context line.
 func oneLine(s string, n int) string {
 	return truncateRunes(strings.Join(strings.Fields(s), " "), n)
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }

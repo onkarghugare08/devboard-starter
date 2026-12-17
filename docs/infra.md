@@ -25,7 +25,9 @@ gitops/
     ├── argocd-ingress.yaml         (Argo CD UI -> internet-facing ALB)
     ├── storageclass.yaml           (default gp3, encrypted)            Phase 5
     ├── ollama.yaml                 (shared LLM, ns ollama)              Phase 5
-    └── devboard.yaml               (AppProject + devboard-dev/staging/prod) Phase 5
+    ├── devboard.yaml               (AppProject + devboard-dev/staging/prod) Phase 5
+    ├── monitoring.yaml, logging.yaml, monitoring-ingress.yaml,
+    │   devboard-alerts.yaml, devboard-dashboard.yaml   (Prometheus, Grafana, Loki, Alloy) Phase 6
 ```
 
 ## Public endpoints (both internet-facing)
@@ -33,7 +35,7 @@ gitops/
 ```
                     Internet
           ┌────────────┴─────────────────────────┐
-  ALB  devboard-argocd                    NLB  devboard-app
+  ALB  devboard-admin                     NLB  devboard-app
   (only your IP: argocd allowedCidrs)     (open to everyone)
           │ :80 (or :443 with ACM cert)    │ :80      │ :8081      │ :8082
           ▼                                ▼          ▼            ▼
@@ -131,6 +133,8 @@ Rough on-demand prices for **ap-south-1**, Dec 2026. Check the AWS Pricing Calcu
 | RDS db.t4g.micro + 20 GiB | 0.025 | 18 |
 | KMS key, 3 secrets, logs, ECR | — | ~4 |
 | EBS for PVCs: Ollama 10 GiB + 2 × 1 GiB Postgres (Phase 5) | — | ~1 |
+| EBS for Prometheus 10 GiB + Loki 10 GiB (Phase 6) | — | ~1.6 |
+| 3rd Spot node if the autoscaler needs it (Phase 6 load) | 0.03 | ~22 |
 | ALB for Argo CD (+ LCUs) | 0.025 | 18 |
 | NLB for the app (+ LCUs) | 0.025 | 18 |
 | **Total** | **≈ 0.31** | **≈ 225** |
@@ -173,7 +177,7 @@ kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.pas
 
 # 6. end of day: delete the app Applications (their PVCs are EBS volumes) and
 #    load balancers first.
-kubectl -n argocd delete application devboard-dev devboard-staging devboard-prod ollama
+kubectl -n argocd delete application devboard-dev devboard-staging devboard-prod ollama kube-prometheus-stack loki
 kubectl get pvc -A                                              # wait until empty
 #    Then the load balancers. The LB Controller creates them
 #    outside Terraform, and they would block deleting the VPC.

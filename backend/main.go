@@ -10,6 +10,7 @@ package main
 import (
 	"database/sql"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"strconv"
@@ -44,6 +45,10 @@ type Project struct {
 }
 
 func main() {
+	// JSON logs on stdout; the std "log" calls are routed through it too.
+	// Alloy ships them to Loki, where fields like outcome/route are queryable.
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+
 	dsn := env("POSTGRES_URL", "postgres://devboard:devboard@localhost:5432/devboard?sslmode=disable")
 
 	var err error
@@ -65,8 +70,13 @@ func main() {
 		log.Fatalf("[backend] FATAL ping db: %v", err)
 	}
 	log.Println("[backend] connected to postgres")
+	registerDBMetrics(db)
+	go serveMetrics(env("METRICS_PORT", "9090"))
 
-	r := gin.Default()
+	// gin.New + Recovery instead of gin.Default: the metrics middleware writes
+	// the access log as JSON instead of gin's text format.
+	r := gin.New()
+	r.Use(gin.Recovery(), metricsMiddleware())
 
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "ok", "service": "backend"})

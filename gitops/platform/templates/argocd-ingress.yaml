@@ -1,4 +1,5 @@
-# Argo CD UI on an internet-facing ALB (AWS Load Balancer Controller).
+# Argo CD UI on the internet-facing admin ALB (AWS Load Balancer Controller),
+# shared with Grafana at /grafana (monitoring-ingress.yaml).
 # It's an admin console, so the ALB only accepts your IPs (argocd.allowedCidrs,
 # defaults to the same CIDRs as the EKS API). With an ACM certificate ARN it
 # serves HTTPS and redirects HTTP; without one it is plain HTTP.
@@ -10,21 +11,10 @@ metadata:
   namespace: argocd
   annotations:
     argocd.argoproj.io/sync-wave: "1"
-    alb.ingress.kubernetes.io/load-balancer-name: {{ printf "%s-argocd" .Values.cluster.name | trunc 32 }}
-    alb.ingress.kubernetes.io/scheme: internet-facing
-    alb.ingress.kubernetes.io/target-type: ip
-    alb.ingress.kubernetes.io/backend-protocol: HTTP
+    {{- include "platform.adminAlbAnnotations" . | nindent 4 }}
+    # Lowest priority in the group: "/" catches everything Grafana doesn't.
+    alb.ingress.kubernetes.io/group.order: "100"
     alb.ingress.kubernetes.io/healthcheck-path: /healthz
-    alb.ingress.kubernetes.io/inbound-cidrs: {{ join "," .Values.argocd.allowedCidrs | quote }}
-    alb.ingress.kubernetes.io/tags: Project=devboard
-    {{- if .Values.argocd.certificateArn }}
-    alb.ingress.kubernetes.io/certificate-arn: {{ .Values.argocd.certificateArn | quote }}
-    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}, {"HTTPS": 443}]'
-    alb.ingress.kubernetes.io/ssl-redirect: "443"
-    alb.ingress.kubernetes.io/ssl-policy: ELBSecurityPolicy-TLS13-1-2-2021-06
-    {{- else }}
-    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP": 80}]'
-    {{- end }}
 spec:
   ingressClassName: alb # created by the aws-load-balancer-controller chart
   rules:

@@ -138,6 +138,7 @@ resource "aws_secretsmanager_secret_version" "postgres" {
 locals {
   external_secrets_arns = concat(
     [for s in aws_secretsmanager_secret.postgres : s.arn],
+    [aws_secretsmanager_secret.grafana_admin.arn],
     var.enable_rds ? [aws_db_instance.prod[0].master_user_secret[0].secret_arn] : [],
   )
 }

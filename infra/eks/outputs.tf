@@ -47,6 +47,15 @@ output "github_actions_role_arn" {
   value       = aws_iam_role.github_ecr_push.arn
 }
 
+output "grafana_access" {
+  description = "How to reach Grafana (same ALB as Argo CD, path /grafana)"
+  value = join("\n", [
+    "URL      : http://$(kubectl -n argocd get ingress argocd-server -o jsonpath='{.status.loadBalancer.ingress[0].hostname}')/grafana/",
+    "user     : admin",
+    "password : aws secretsmanager get-secret-value --secret-id ${aws_secretsmanager_secret.grafana_admin.name} --query SecretString --output text --region ${var.region}",
+  ])
+}
+
 output "kubeconfig_command" {
   description = "Run this to point kubectl at the cluster"
   value       = "aws eks update-kubeconfig --region ${var.region} --name ${module.eks.cluster_name}"

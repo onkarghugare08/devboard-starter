@@ -53,6 +53,15 @@ spec:
               app: devboard-frontend
       ports:
         - port: {{ .Values.backend.containerPort }}
+    {{- if .Values.metrics.serviceMonitor.enabled }}
+    # Prometheus scrapes /metrics.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.metrics.namespace }}
+      ports:
+        - port: {{ .Values.backend.metricsPort }}
+    {{- end }}
 {{- if eq .Values.database.mode "inCluster" }}
 ---
 apiVersion: networking.k8s.io/v1

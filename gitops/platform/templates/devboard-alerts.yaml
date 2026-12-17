@@ -1,0 +1,91 @@
+{{- if .Values.monitoring.enabled }}
+# DevBoard alerts: the four golden signals (traffic, errors, latency,
+# saturation) per environment, plus the AI assistant. Every alert carries the
+# namespace label (dev / staging / prod). kube-prometheus-stack's default rules
+# already cover pods (CrashLooping, OOM), nodes and Kubernetes itself.
+#
+# Phase 7 routes these from Alertmanager to the AI assistant for a plain-English
+# explanation, which is why every alert has a summary and a description.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: devboard
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  groups:
+    - name: devboard.backend
+      rules:
+        - alert: DevBoardBackendDown
+          expr: sum by (namespace) (up{job="backend", namespace=~"{{ join "|" .Values.devboard.envs }}"}) == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "DevBoard backend is down in {{`{{ $labels.namespace }}`}}"
+            description: "Prometheus has not been able to scrape any backend pod in {{`{{ $labels.namespace }}`}} for 2 minutes. The UI is up but every /api call fails."
+
+        - alert: DevBoardHighErrorRate
+          expr: |
+            (
+              sum by (namespace) (rate(devboard_http_requests_total{status=~"5.."}[5m]))
+              / sum by (namespace) (rate(devboard_http_requests_total[5m]))
+            ) > 0.05
+            and sum by (namespace) (rate(devboard_http_requests_total[5m])) > 0.05
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "{{`{{ $value | humanizePercentage }}`}} of backend requests fail in {{`{{ $labels.namespace }}`}}"
+            description: "More than 5% of API requests returned 5xx for 5 minutes. Usually the database: check the backend logs in Loki for \"ERROR\"."
+
+        - alert: DevBoardHighLatency
+          expr: |
+            histogram_quantile(0.95,
+              sum by (namespace, le) (rate(devboard_http_request_duration_seconds_bucket[5m]))
+            ) > 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Backend p95 latency is {{`{{ $value | humanizeDuration }}`}} in {{`{{ $labels.namespace }}`}}"
+            description: "95% of API requests should finish within 1s (chat excluded). Check DB pool saturation and CPU throttling."
+
+        - alert: DevBoardDBPoolSaturated
+          expr: |
+            max by (namespace, pod) (go_sql_in_use_connections{db_name="devboard"})
+            / max by (namespace, pod) (go_sql_max_open_connections{db_name="devboard"}) > 0.9
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Backend {{`{{ $labels.pod }}`}} is using >90% of its DB connections"
+            description: "Requests will queue waiting for a connection (go_sql_wait_count_total grows). Slow queries or a DB outage are the usual causes."
+
+    - name: devboard.assistant
+      rules:
+        - alert: DevBoardAssistantFailing
+          # invalid input and client cancels are not the assistant's fault.
+          expr: |
+            (
+              sum by (namespace) (rate(devboard_chat_requests_total{outcome!~"ok|invalid|client_cancel"}[15m]))
+              / sum by (namespace) (rate(devboard_chat_requests_total[15m]))
+            ) > 0.5
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Most AI assistant requests fail in {{`{{ $labels.namespace }}`}}"
+            description: "Over half of chat requests failed for 10 minutes. Outcomes unavailable / upstream_error point at the Ollama pod (ns ollama) or a missing model."
+
+        - alert: DevBoardAssistantSaturated
+          expr: sum by (namespace) (rate(devboard_chat_requests_total{outcome="busy"}[15m])) > 0
+          for: 15m
+          labels:
+            severity: info
+          annotations:
+            summary: "AI assistant is turning users away in {{`{{ $labels.namespace }}`}}"
+            description: "Chat requests got 429 (busy) for 15 minutes: CHAT_MAX_CONCURRENCY slots are full. CPU-only inference is slow; scale Ollama or raise the limit."
+{{- end }}

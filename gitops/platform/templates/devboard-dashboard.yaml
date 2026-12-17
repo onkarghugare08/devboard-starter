@@ -1,0 +1,18 @@
+{{- if .Values.monitoring.enabled }}
+# The DevBoard Grafana dashboard: golden signals, AI assistant, DB pool, pod
+# CPU/memory and Loki logs, with an environment picker (dev / staging / prod).
+# Grafana's sidecar loads every ConfigMap labelled grafana_dashboard=1.
+# Source: gitops/platform/files/devboard-dashboard.json (edit it there).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: devboard-dashboard
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+data:
+  devboard.json: |-
+{{ .Files.Get "files/devboard-dashboard.json" | indent 4 }}
+{{- end }}

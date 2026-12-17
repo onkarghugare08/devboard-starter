@@ -1,0 +1,162 @@
+{{- if .Values.monitoring.enabled }}
+# Logs: Alloy tails every pod's stdout through the Kubernetes API, plus
+# Kubernetes events, and pushes them to Loki. Grafana queries Loki (datasource
+# "Loki" in monitoring.yaml).
+#
+# Loki runs as a single binary on a 10 GiB gp3 volume: enough for a few
+# GB/day, and no S3 bucket or memcached to pay for or run. Retention is short.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: loki
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://grafana-community.github.io/helm-charts
+    chart: loki
+    targetRevision: {{ .Values.charts.loki | quote }}
+    helm:
+      valuesObject:
+        deploymentMode: Monolithic
+        loki:
+          auth_enabled: false            # single tenant; only Alloy and Grafana can reach it
+          commonConfig:
+            replication_factor: 1
+          storage:
+            type: filesystem
+          schemaConfig:
+            configs:
+              - from: "2026-01-01"
+                store: tsdb
+                object_store: filesystem
+                schema: v13
+                index:
+                  prefix: index_
+                  period: 24h
+          limits_config:
+            retention_period: {{ .Values.monitoring.logRetention }}
+            reject_old_samples: true
+            reject_old_samples_max_age: 168h
+            max_cache_freshness_per_query: 10m
+            split_queries_by_interval: 15m
+            query_timeout: 300s
+            volume_enabled: true
+          compactor:
+            retention_enabled: true      # actually deletes logs past retention_period
+            delete_request_store: filesystem
+        singleBinary:
+          replicas: 1
+          persistence:
+            size: 10Gi
+            storageClass: gp3
+            enableStatefulSetAutoDeletePVC: true
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 1Gi }
+        # Scalable / distributed components and extras: off.
+        read: { replicas: 0 }
+        write: { replicas: 0 }
+        backend: { replicas: 0 }
+        chunksCache: { enabled: false }  # memcached asks for GBs of RAM by default
+        resultsCache: { enabled: false }
+        gateway: { enabled: false }
+        lokiCanary: { enabled: false }
+        test: { enabled: false }
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  {{- include "platform.syncPolicy" . | nindent 2 }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: alloy
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://grafana.github.io/helm-charts
+    chart: alloy
+    targetRevision: {{ .Values.charts.alloy | quote }}
+    helm:
+      valuesObject:
+        # One replica reading logs through the API server: no hostPath mounts
+        # and no privileged DaemonSet. Fine at this cluster size.
+        controller:
+          type: deployment
+          replicas: 1
+        # Least privilege: the chart's default rules also read every Secret
+        # and ConfigMap in the cluster, which log shipping doesn't need.
+        # (clusterRules can't be empty: the chart's template breaks on [].)
+        rbac:
+          rules:
+            - apiGroups: [""]
+              resources: ["pods", "pods/log", "namespaces", "events"]
+              verbs: ["get", "list", "watch"]
+          clusterRules:
+            - apiGroups: [""]
+              resources: ["nodes"]
+              verbs: ["get", "list", "watch"]
+        alloy:
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 384Mi }
+          configMap:
+            content: |
+              discovery.kubernetes "pods" {
+                role = "pod"
+              }
+
+              // Labels kept on every stream (low cardinality on purpose).
+              discovery.relabel "pods" {
+                targets = discovery.kubernetes.pods.targets
+                rule {
+                  source_labels = ["__meta_kubernetes_namespace"]
+                  target_label  = "namespace"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_name"]
+                  target_label  = "pod"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_container_name"]
+                  target_label  = "container"
+                }
+                rule {
+                  source_labels = ["__meta_kubernetes_pod_label_app", "__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+                  separator     = ""
+                  target_label  = "app"
+                }
+              }
+
+              loki.source.kubernetes "pods" {
+                targets    = discovery.relabel.pods.output
+                forward_to = [loki.write.default.receiver]
+              }
+
+              // Kubernetes events (OOMKilled, BackOff, FailedScheduling...).
+              loki.source.kubernetes_events "events" {
+                job_name   = "kubernetes-events"
+                log_format = "json"
+                forward_to = [loki.write.default.receiver]
+              }
+
+              loki.write "default" {
+                endpoint {
+                  url = "http://loki.monitoring.svc.cluster.local:3100/loki/api/v1/push"
+                }
+              }
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  {{- include "platform.syncPolicy" . | nindent 2 }}
+{{- end }}

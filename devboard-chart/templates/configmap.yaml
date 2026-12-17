@@ -8,6 +8,7 @@ metadata:
 data:
   POSTGRES_DB: {{ .Values.database.name | quote }}
   PORT: {{ .Values.config.PORT | quote }}
+  METRICS_PORT: {{ .Values.backend.metricsPort | quote }}
   OLLAMA_URL: {{ .Values.ai.ollamaUrl | quote }}
   OLLAMA_MODEL: {{ .Values.ai.model | quote }}
   CHAT_MAX_CONCURRENCY: {{ .Values.ai.chatMaxConcurrency | quote }}

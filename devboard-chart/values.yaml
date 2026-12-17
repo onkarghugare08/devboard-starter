@@ -40,6 +40,7 @@ backend:
   image: onkar1817/devboard-backend:latest
   replicas: 1
   containerPort: 8080
+  metricsPort: 9090     # /metrics, on its own port so nginx's /api proxy can't expose it
   service:
     port: 8080
   resources:
@@ -109,6 +110,14 @@ secrets:
     # Empty = devboard/<namespace>/postgres. Prod on RDS: the RDS-managed secret ARN.
     key: ""
     refreshInterval: 1h
+
+# Prometheus scraping (kube-prometheus-stack, gitops/platform/templates/monitoring.yaml).
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+  # Namespace of Prometheus, allowed through the NetworkPolicy to the metrics port.
+  namespace: monitoring
 
 # Pod/container hardening for backend and frontend (Phase 1 finding H4).
 securityContext:

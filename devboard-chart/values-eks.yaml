@@ -42,5 +42,9 @@ postgres:
 secrets:
   source: externalSecret # devboard/<env>/postgres, created by infra/eks/rds.tf
 
+metrics:
+  serviceMonitor:
+    enabled: true        # Prometheus in ns monitoring scrapes backend :9090
+
 networkPolicy:
   enabled: true          # enforced by the VPC CNI (enableNetworkPolicy in infra/eks/eks.tf)

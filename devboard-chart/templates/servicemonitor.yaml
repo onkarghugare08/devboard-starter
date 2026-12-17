@@ -1,0 +1,23 @@
+{{- if .Values.metrics.serviceMonitor.enabled }}
+# Picked up by the Prometheus from kube-prometheus-stack, which selects every
+# ServiceMonitor in the cluster. The namespace label it adds to each series is
+# how dashboards and alerts tell dev, staging and prod apart.
+# SkipDryRun: on a fresh cluster this can sync before the monitoring CRDs exist.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: devboard-backend
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "devboard.labels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  selector:
+    matchLabels:
+      app: devboard-backend
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: {{ .Values.metrics.serviceMonitor.interval }}
+{{- end }}

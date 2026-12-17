@@ -32,15 +32,8 @@ jobs:
             "onkar1817/devboard-backend:$TAG" \
             "onkar1817/devboard-frontend:$TAG"
 
-          # Legacy: the live ArgoCD app tracks k8s/eks. Keep it moving until
-          # Phase 6 points ArgoCD at the Helm chart + deploy/envs.
-          sed -i -E "s#(image: onkar1817/devboard-backend):.*#\1:$TAG#" k8s/eks/08-backend-deployment.yml
-          sed -i -E "s#(image: onkar1817/devboard-frontend):.*#\1:$TAG#" k8s/eks/10-frontend-deployment.yml
-
       - name: Commit and push
         run: |
           ./scripts/gitops-commit.sh \
             "chore(gitops): deploy $TAG to dev [skip ci]" \
-            deploy/envs/dev/values.yaml \
-            k8s/eks/08-backend-deployment.yml \
-            k8s/eks/10-frontend-deployment.yml
+            deploy/envs/dev/values.yaml

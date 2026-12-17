@@ -3,10 +3,18 @@ kind: Service
 metadata:
   name: backend
   namespace: {{ .Values.namespace }}
+  labels:
+    app: devboard-backend
+    {{- include "devboard.labels" . | nindent 4 }}
 spec:
   selector:
     app: devboard-backend
   ports:
-    - protocol: TCP
+    - name: http
+      protocol: TCP
       port: {{ .Values.backend.service.port }}
       targetPort: {{ .Values.backend.containerPort }}
+    - name: metrics
+      protocol: TCP
+      port: {{ .Values.backend.metricsPort }}
+      targetPort: metrics

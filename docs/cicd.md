@@ -59,7 +59,7 @@ To accept a CVE you can't fix yet, add it to `.trivyignore` with an `exp:` date 
 `deploy/envs/<env>/values.yaml` holds the backend and frontend images for each environment, as Helm overrides for `devboard-chart`. The git history of these files is the deploy log, and rolling back means `git revert` of the bump commit.
 
 - Tags are the 7-char commit SHA. `latest` is never pushed and `scripts/gitops-set-image.sh` refuses to write it.
-- Until Phase 6 points ArgoCD at the Helm chart, `deploy-dev` also bumps the legacy `k8s/eks/*-deployment.yml` that the live ArgoCD app tracks.
+- Argo CD's `devboard-dev` Application (gitops/platform) renders `devboard-chart` with `deploy/envs/dev/values.yaml`. Since Phase 6, `deploy-dev` no longer touches the legacy `k8s/eks/` manifests.
 - All writers to `main` share the `gitops-main` concurrency group, and `scripts/gitops-commit.sh` rebases and retries if `main` moved.
 
 ## One-time GitHub setup

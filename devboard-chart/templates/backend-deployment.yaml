@@ -30,6 +30,8 @@ spec:
           ports:
             - name: http
               containerPort: {{ .Values.backend.containerPort }}
+            - name: metrics
+              containerPort: {{ .Values.backend.metricsPort }}
           envFrom:
             - configMapRef:
                 name: devboard-configmap
