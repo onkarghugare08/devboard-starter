@@ -235,6 +235,8 @@ everything else from git, including `devboard-chart` into `dev` / `staging` / `p
 (prod on RDS) and a shared Ollama, all behind one NLB. See
 [docs/gitops-apps.md](docs/gitops-apps.md). Prometheus, Grafana, Loki and the
 DevBoard dashboard and alerts are described in [docs/observability.md](docs/observability.md).
+Alerts are explained in plain English by the same self-hosted AI model
+([docs/aiops.md](docs/aiops.md)).
 
 ## Folder layout
 

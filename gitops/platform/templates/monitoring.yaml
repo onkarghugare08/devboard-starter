@@ -39,6 +39,30 @@ spec:
         key: devboard/grafana/admin
         property: password
 ---
+# Bearer token Alertmanager sends to the backends' /alerts/webhook (Phase 7).
+# The same Secrets Manager entry feeds devboard-alert-webhook in each env.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: alertmanager-webhook
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  refreshInterval: 1h
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: aws-secrets-manager
+  target:
+    name: alertmanager-webhook
+    creationPolicy: Owner
+  data:
+    - secretKey: token
+      remoteRef:
+        key: devboard/alertmanager/webhook
+        property: token
+---
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -108,8 +132,61 @@ spec:
             resources:
               requests: { cpu: 10m, memory: 32Mi }
               limits: { memory: 128Mi }
-          # Receivers are added in Phase 7 (alerts -> AI assistant webhook).
-          # Until then, alerts are visible in Grafana and the Alertmanager UI.
+            # Mounted at /etc/alertmanager/secrets/alertmanager-webhook/token.
+            secrets:
+              - alertmanager-webhook
+          # AIOps (Phase 7): every alert goes to a DevBoard backend, whose AI
+          # model explains it (backend/alerts.go). Alerts from an env namespace
+          # go to that env's backend; cluster-wide ones (nodes, Kubernetes,
+          # ollama, monitoring) go to prod's. The explanations land in Loki and on the
+          # DevBoard dashboard ("AI alert explanations").
+          config:
+            global:
+              resolve_timeout: 5m
+            # The chart's default inhibitions: a critical alert silences the
+            # warning/info versions of itself, and InfoInhibitor mutes info noise.
+            inhibit_rules:
+              - source_matchers: ['severity = critical']
+                target_matchers: ['severity =~ warning|info']
+                equal: ['namespace', 'alertname']
+              - source_matchers: ['severity = warning']
+                target_matchers: ['severity = info']
+                equal: ['namespace', 'alertname']
+              - source_matchers: ['alertname = InfoInhibitor']
+                target_matchers: ['severity = info']
+                equal: ['namespace']
+              - target_matchers: ['alertname = InfoInhibitor']
+            route:
+              group_by: ['alertname', 'namespace']
+              group_wait: 30s
+              group_interval: 5m
+              repeat_interval: 12h
+              receiver: devboard-prod
+              routes:
+                # Heartbeat / helper alerts: nothing to explain.
+                - receiver: 'null'
+                  matchers: ['alertname =~ "Watchdog|InfoInhibitor"']
+                {{- range .Values.devboard.envs }}
+                {{- if ne . "prod" }}
+                - receiver: devboard-{{ . }}
+                  matchers: ['namespace = "{{ . }}"']
+                {{- end }}
+                {{- end }}
+            receivers:
+              - name: 'null'
+              {{- range .Values.devboard.envs }}
+              - name: devboard-{{ . }}
+                webhook_configs:
+                  - url: http://backend.{{ . }}.svc.cluster.local:9090/alerts/webhook
+                    send_resolved: true
+                    max_alerts: 20
+                    http_config:
+                      authorization:
+                        type: Bearer
+                        credentials_file: /etc/alertmanager/secrets/alertmanager-webhook/token
+              {{- end }}
+            templates:
+              - /etc/alertmanager/config/*.tmpl
 
         grafana:
           admin:

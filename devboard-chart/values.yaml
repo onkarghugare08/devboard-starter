@@ -119,6 +119,15 @@ metrics:
   # Namespace of Prometheus, allowed through the NetworkPolicy to the metrics port.
   namespace: monitoring
 
+# AIOps (Phase 7): Alertmanager posts alerts to the backend's internal port
+# (:9090/alerts/webhook) and the AI model explains them. The shared bearer
+# token comes from AWS Secrets Manager through External Secrets. Off on Kind
+# (no Alertmanager there).
+alerts:
+  webhookToken:
+    enabled: false
+    key: devboard/alertmanager/webhook   # JSON {"token": "..."}, created by infra/eks/monitoring.tf
+
 # Pod/container hardening for backend and frontend (Phase 1 finding H4).
 securityContext:
   enabled: true

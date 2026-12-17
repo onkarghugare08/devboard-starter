@@ -5,6 +5,8 @@ dist/
 
 # go
 /backend/devboard-backend
+/backend/devboard-backend.exe
+*.exe
 
 # env — keep .env local; the committed template is .env.example
 .env

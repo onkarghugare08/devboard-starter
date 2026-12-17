@@ -41,6 +41,14 @@ spec:
                 secretKeyRef:
                   name: devboard-secrets
                   key: POSTGRES_URL
+            {{- if .Values.alerts.webhookToken.enabled }}
+            # Bearer token Alertmanager must send to :9090/alerts/webhook.
+            - name: ALERT_WEBHOOK_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: devboard-alert-webhook
+                  key: token
+            {{- end }}
           # /health doesn't touch the DB: a DB outage must not restart every pod.
           readinessProbe:
             httpGet:

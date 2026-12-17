@@ -71,4 +71,4 @@ dot) until it's ready (green dot).
 - Phase 6 ✅ ([observability.md](observability.md)): Prometheus metrics (`devboard_chat_requests_total{outcome}`,
   `devboard_chat_duration_seconds`, `devboard_chat_tokens_total`, `devboard_chat_inflight`), JSON logs in Loki,
   a Grafana dashboard and alerts.
-- Phase 7: Alertmanager webhooks send alerts to the assistant for plain-English explanations.
+- Phase 7 ✅ ([aiops.md](aiops.md)): Alertmanager webhooks send alerts to the assistant, which explains them in plain English (shown in Grafana).

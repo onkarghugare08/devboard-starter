@@ -1,9 +1,9 @@
 package main
 
-// Prometheus metrics, served on their own port (METRICS_PORT, default 9090).
-// The port is separate so the public nginx /api/* proxy can never expose
-// /metrics. Only Prometheus, in the monitoring namespace, is allowed to
-// reach it (NetworkPolicy in devboard-chart).
+// Prometheus metrics, served on the internal port (METRICS_PORT, default 9090)
+// together with the Alertmanager webhook (alerts.go). The port is separate so
+// the public nginx /api/* proxy can never expose it. Only the monitoring
+// namespace is allowed to reach it (NetworkPolicy in devboard-chart).
 
 import (
 	"database/sql"
@@ -107,18 +107,23 @@ func metricsHandler() http.Handler {
 	return promhttp.HandlerFor(metricsRegistry, promhttp.HandlerOpts{Registry: metricsRegistry})
 }
 
-// serveMetrics runs the /metrics listener. A failure here is logged, not
-// fatal: the app keeps serving users without metrics.
-func serveMetrics(port string) {
+// serveInternal runs the internal listener: /metrics, plus the Alertmanager
+// webhook and the explanation history. A failure here is logged, not fatal:
+// the app keeps serving users without them.
+func serveInternal(port string, alerts *alertExplainer) {
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", metricsHandler())
+	mux.HandleFunc("/alerts/webhook", alerts.webhookHandler)
+	mux.HandleFunc("/alerts", alerts.historyHandler)
 	srv := &http.Server{
 		Addr:              ":" + port,
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      30 * time.Second,
 	}
-	slog.Info("metrics listening", "addr", srv.Addr, "path", "/metrics")
+	slog.Info("internal listener", "addr", srv.Addr, "paths", "/metrics /alerts/webhook /alerts")
 	if err := srv.ListenAndServe(); err != nil {
-		slog.Error("metrics server stopped", "error", err)
+		slog.Error("internal server stopped", "error", err)
 	}
 }

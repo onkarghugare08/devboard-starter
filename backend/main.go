@@ -8,6 +8,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"log"
 	"log/slog"
@@ -71,7 +72,6 @@ func main() {
 	}
 	log.Println("[backend] connected to postgres")
 	registerDBMetrics(db)
-	go serveMetrics(env("METRICS_PORT", "9090"))
 
 	// gin.New + Recovery instead of gin.Default: the metrics middleware writes
 	// the access log as JSON instead of gin's text format.
@@ -89,6 +89,11 @@ func main() {
 	r.PATCH("/tasks/:id", updateTask)
 	r.GET("/search", searchTasks)
 	registerChat(r)
+
+	// After registerChat: the alert explainer reuses the chat's Ollama config.
+	alerts := newAlertExplainer(os.Getenv("ALERT_WEBHOOK_TOKEN"))
+	go alerts.run(context.Background())
+	go serveInternal(env("METRICS_PORT", "9090"), alerts)
 
 	port := env("PORT", "8080")
 	log.Printf("[backend] listening on :%s", port)

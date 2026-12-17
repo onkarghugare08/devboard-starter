@@ -53,8 +53,8 @@ spec:
               app: devboard-frontend
       ports:
         - port: {{ .Values.backend.containerPort }}
-    {{- if .Values.metrics.serviceMonitor.enabled }}
-    # Prometheus scrapes /metrics.
+    {{- if or .Values.metrics.serviceMonitor.enabled .Values.alerts.webhookToken.enabled }}
+    # Internal port: Prometheus scrapes /metrics, Alertmanager posts /alerts/webhook.
     - from:
         - namespaceSelector:
             matchLabels:

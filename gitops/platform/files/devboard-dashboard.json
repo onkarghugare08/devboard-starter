@@ -39,13 +39,90 @@
   },
   "panels": [
     {
+      "id": 20,
+      "type": "row",
+      "title": "AI alert explanations (all environments)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 21,
+      "type": "logs",
+      "title": "What the assistant says about current alerts",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 1,
+        "w": 18,
+        "h": 12
+      },
+      "description": "Alertmanager -> backend /alerts/webhook -> Ollama. Cluster-wide alerts are explained by the prod backend.",
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "{container=\"devboard-backend\"} | json | msg=\"alert_explained\" | line_format \"[{{.status}}] {{.alertname}} ({{.alert_namespace}}): {{if .explanation}}{{.explanation}}{{else}}ERROR {{.error}}{{end}}\""
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "sortOrder": "Descending",
+        "enableLogDetails": true
+      }
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Alerts handled / hour",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 1,
+        "w": 6,
+        "h": 12
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum by (outcome) (increase(devboard_alert_explanations_total[1h]))",
+          "legendFormat": "{{outcome}}"
+        }
+      ]
+    },
+    {
       "id": 1,
       "type": "row",
       "title": "Golden signals",
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 0,
+        "y": 13,
         "w": 24,
         "h": 1
       },
@@ -61,7 +138,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 1,
+        "y": 14,
         "w": 6,
         "h": 4
       },
@@ -93,7 +170,7 @@
       },
       "gridPos": {
         "x": 6,
-        "y": 1,
+        "y": 14,
         "w": 6,
         "h": 4
       },
@@ -138,7 +215,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 1,
+        "y": 14,
         "w": 6,
         "h": 4
       },
@@ -170,7 +247,7 @@
       },
       "gridPos": {
         "x": 18,
-        "y": 1,
+        "y": 14,
         "w": 6,
         "h": 4
       },
@@ -202,7 +279,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 18,
         "w": 12,
         "h": 8
       },
@@ -234,7 +311,7 @@
       },
       "gridPos": {
         "x": 12,
-        "y": 5,
+        "y": 18,
         "w": 12,
         "h": 8
       },
@@ -281,7 +358,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 13,
+        "y": 26,
         "w": 24,
         "h": 1
       },
@@ -297,7 +374,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 27,
         "w": 8,
         "h": 8
       },
@@ -334,7 +411,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 14,
+        "y": 27,
         "w": 8,
         "h": 8
       },
@@ -375,7 +452,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 14,
+        "y": 27,
         "w": 4,
         "h": 8
       },
@@ -407,7 +484,7 @@
       },
       "gridPos": {
         "x": 20,
-        "y": 14,
+        "y": 27,
         "w": 4,
         "h": 8
       },
@@ -436,7 +513,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 22,
+        "y": 35,
         "w": 24,
         "h": 1
       },
@@ -452,7 +529,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 23,
+        "y": 36,
         "w": 8,
         "h": 8
       },
@@ -502,7 +579,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 23,
+        "y": 36,
         "w": 8,
         "h": 8
       },
@@ -534,7 +611,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 23,
+        "y": 36,
         "w": 8,
         "h": 8
       },
@@ -563,7 +640,7 @@
       "collapsed": false,
       "gridPos": {
         "x": 0,
-        "y": 31,
+        "y": 44,
         "w": 24,
         "h": 1
       },
@@ -579,7 +656,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 45,
         "w": 24,
         "h": 6
       },
@@ -611,7 +688,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 38,
+        "y": 51,
         "w": 24,
         "h": 12
       },

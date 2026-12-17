@@ -46,5 +46,9 @@ metrics:
   serviceMonitor:
     enabled: true        # Prometheus in ns monitoring scrapes backend :9090
 
+alerts:
+  webhookToken:
+    enabled: true        # Alertmanager -> backend :9090/alerts/webhook (Phase 7)
+
 networkPolicy:
   enabled: true          # enforced by the VPC CNI (enableNetworkPolicy in infra/eks/eks.tf)

@@ -78,9 +78,9 @@ The stack's default rules cover everything else: pods crash-looping or OOM,
 nodes, PVCs filling up, Prometheus itself. Rules for the parts EKS manages
 (etcd, scheduler, controller manager, kube-proxy) are switched off, because they can't be scraped there and would alert forever.
 
-Alerts show in Grafana (Alerting → Alert rules) and Alertmanager. **No receiver
-is configured yet**: in Phase 7, Alertmanager will POST them to the AI assistant,
-which explains them in plain English.
+Alerts show in Grafana (Alerting → Alert rules) and Alertmanager. Since Phase 7,
+Alertmanager also POSTs every alert to a DevBoard backend, whose AI model
+explains it in plain English. See [aiops.md](aiops.md).
 
 ## Access
 

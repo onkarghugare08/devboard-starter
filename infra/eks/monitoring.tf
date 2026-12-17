@@ -5,6 +5,25 @@
 #   aws secretsmanager get-secret-value --secret-id devboard/grafana/admin \
 #     --query SecretString --output text --region ap-south-1
 
+# Shared bearer token: Alertmanager -> backend /alerts/webhook (Phase 7).
+resource "random_password" "alert_webhook" {
+  length  = 40
+  special = false
+}
+
+resource "aws_secretsmanager_secret" "alert_webhook" {
+  #checkov:skip=CKV2_AWS_57:Static shared token between two in-cluster components; rotation would need a Lambda
+  #checkov:skip=CKV_AWS_149:AWS-managed key is fine here; a CMK costs $1/month each
+  name                    = "devboard/alertmanager/webhook"
+  description             = "Bearer token Alertmanager sends to the DevBoard backends' alert webhook"
+  recovery_window_in_days = 0
+}
+
+resource "aws_secretsmanager_secret_version" "alert_webhook" {
+  secret_id     = aws_secretsmanager_secret.alert_webhook.id
+  secret_string = jsonencode({ token = random_password.alert_webhook.result })
+}
+
 resource "random_password" "grafana_admin" {
   length  = 24
   special = false
