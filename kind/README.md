@@ -2,7 +2,12 @@
 
 `kind-config.yaml` here pins the cluster to Kubernetes **v1.36.1** — see
 `../docs/kubernetes.md` for why that matters. You need four tools before
-running `../k8s/kind-up.sh`: Docker, `kind`, `kubectl`, and `helm`.
+creating the cluster: Docker, `kind`, `kubectl`, and `helm`.
+
+```bash
+# from the repo root
+kind create cluster --config kind/kind-config.yaml
+```
 
 ## Docker
 
@@ -67,8 +72,8 @@ helm version
 
 ## Try it: run a plain nginx Pod
 
-Once your cluster is up (`kind create cluster --config kind/kind-config.yaml`
-or `../k8s/kind-up.sh`), a quick way to check `kubectl` can talk to it:
+Once your cluster is up (the `kind create cluster` command above), a quick way
+to check `kubectl` can talk to it:
 
 ```bash
 kubectl run nginx --image=nginx:alpine   # create the Pod
@@ -77,3 +82,17 @@ kubectl port-forward pod/nginx 8081:80   # forward a local port to it
 curl http://localhost:8081               # nginx welcome page, in another terminal
 kubectl delete pod nginx                 # clean up
 ```
+
+## Deploy DevBoard with Helm
+
+The same chart that Argo CD uses on EKS also works on Kind with its default
+`values.yaml` (NodePort 30001, hostPath volume, password passed in):
+
+```bash
+helm upgrade --install devboard ./devboard-chart --set secrets.POSTGRES_PASSWORD='pick-one'
+kubectl -n devboard get pods
+```
+
+On EKS the chart adds `values-eks.yaml` and `deploy/envs/<env>/values.yaml`
+on top. See [../docs/gitops-apps.md](../docs/gitops-apps.md) and the
+[whole workflow](../README.md#the-whole-workflow-end-to-end).

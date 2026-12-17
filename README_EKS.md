@@ -1,11 +1,22 @@
 # DevBoard on EKS — ArgoCD + Gateway API + Envoy Gateway
 
-> **Phase 4 update:** the cluster, storage driver, IAM and Argo CD (§1–3, §5 below) are now
-> built with Terraform. See [docs/infra.md](docs/infra.md). The `eksctl`
-> steps are kept for reference only.
+> ## ⚠️ Legacy guide: kept for learning, not the current setup
 >
-> **Phase 5 update:** the app is now deployed from `devboard-chart` + `deploy/envs/*` by Argo CD
-> Applications in `gitops/platform`. See [docs/gitops-apps.md](docs/gitops-apps.md). `k8s/eks/` is legacy.
+> This page is the **first** EKS setup: `eksctl`, `helm install` by hand, and an Argo CD
+> app that applies the raw manifests in `k8s/eks/`. It's a good way to understand each
+> piece, but the project has since moved on:
+>
+> | This guide (legacy) | Current setup |
+> |---|---|
+> | `eksctl create cluster`, manual addons and IAM (§1–3) | Terraform in `infra/`: [docs/infra.md](docs/infra.md) |
+> | Argo CD installed with `helm`, app pointed at `k8s/eks/` (§5–6) | Terraform installs Argo CD; app-of-apps in `gitops/platform`: [docs/gitops-apps.md](docs/gitops-apps.md) |
+> | DB Secret created with `kubectl` (§5b) | AWS Secrets Manager + External Secrets, nothing in git |
+> | one `devboard` namespace, in-cluster Postgres | `dev` / `staging` / `prod` from `devboard-chart` + `deploy/envs/*`, RDS in prod |
+> | no monitoring | Prometheus, Grafana, Loki, AI alert explanations: [docs/observability.md](docs/observability.md), [docs/aiops.md](docs/aiops.md) |
+>
+> CI no longer updates `k8s/eks/` (stage 8 only writes `deploy/envs/dev`), so the image
+> tags in those manifests are frozen. For the end-to-end picture, see
+> [README.md → The whole workflow](README.md#the-whole-workflow-end-to-end).
 
 This is the same DevBoard app you already ran on Kind (`docs/kubernetes.md`),
 now on a real AWS EKS cluster, with **ArgoCD** doing the `kubectl apply`s for

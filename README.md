@@ -1,30 +1,47 @@
-# DevBoard — Advanced (UI + Go + Postgres)
+# DevBoard: from a Docker app to GitOps on AWS with AIOps
 
-This is the same DevBoard UI as the `master` branch, but now the data comes
-from a **real backend** instead of fake in-memory data.
+DevBoard is a small task tracker: a React UI, a Go API, Postgres, and a
+self-hosted AI assistant. This repo takes it all the way from `docker compose up`
+to a production-style platform:
 
-Three pieces talk to each other:
+- **DevSecOps CI/CD**: 8 gated stages
+- **AWS EKS** built with Terraform
+- **GitOps** with Argo CD
+- **dev / staging / prod** environments, with RDS in prod
+- **Observability**: Prometheus, Grafana and Loki
+- **AIOps**: the AI model explains production alerts in plain English
+
+Everything is free or open source except the AWS bill, and no paid LLM API is used.
 
 ```
-browser  →  frontend (React)  →  backend (Go API)  →  database (Postgres)
+browser ─► frontend (React, nginx) ─/api─► backend (Go) ─► Postgres
+                                              └─/chat──► Ollama (self-hosted LLM)
 ```
 
-- **frontend** — the React app. It also forwards anything starting with `/api`
-  to the backend.
-- **backend** — a small Go program that reads and writes the database.
-- **database** — Postgres, with some example projects and tasks loaded on first
-  start.
+- **frontend**: the React app, served by nginx, which forwards `/api/*` to the backend.
+- **backend**: a Go API for projects and tasks, plus the AI assistant (`/chat`).
+  It also has an internal port (:9090) for Prometheus metrics and the alert webhook.
+- **database**: Postgres, loaded with example projects and tasks on first start.
+- **Ollama**: runs the chat model (`qwen2.5:1.5b` by default) on CPU. Your data never leaves the machine or cluster.
 
-There's no login and no AI here on purpose. The whole point is to *see how the
-pieces connect*.
+**Where to start:**
+
+| I want to… | Go to |
+|---|---|
+| Run it on my laptop | [Part 2: Docker Compose](#part-2--the-easy-way-docker-compose) (or Part 1 to learn it by hand) |
+| See the whole journey and how a change reaches prod | [The whole workflow](#the-whole-workflow-end-to-end) |
+| Run it on Kubernetes locally | [docs/kubernetes.md](docs/kubernetes.md) and [kind/README.md](kind/README.md) |
+| Put it on AWS | [Run it on AWS](#run-it-on-aws-eks) |
 
 ---
 
 ## What you need
 
 - **Docker** (with Docker Compose, which comes with Docker Desktop).
-- That's it. You do **not** need Node, Go, or Postgres installed — they all run
-  inside containers.
+- That's it for running it locally. You do **not** need Node, Go, Postgres or an
+  AI API key: they all run inside containers.
+- For the AWS part only: Terraform ≥ 1.14, the AWS CLI v2, `kubectl` and `helm`
+  (see [docs/infra.md](docs/infra.md)).
 
 ---
 
@@ -158,7 +175,7 @@ docker compose down
 | -------- | ----------------------------- | --------------------------------------- |
 | Frontend | http://localhost:8080         | the app; forwards `/api` to the backend |
 | Backend  | http://localhost:8081/health  | the Go API (the app uses it via `/api`) |
-| Postgres | localhost:5432                | user / password: `devboard` / `devboard`|
+| Postgres | localhost:5432                | user / password from `.env` (`POSTGRES_USER` / `POSTGRES_PASSWORD`) |
 
 ---
 
@@ -201,7 +218,7 @@ so in a real project your secrets never get committed.
 
 ## The API (for reference)
 
-The browser calls these as `/api/...`; the backend serves them at the root.
+The browser calls these as `/api/...`; the backend serves them at the root (port 8080).
 
 | Method | Path                      | What it does                          |
 | ------ | ------------------------- | ------------------------------------- |
@@ -215,45 +232,177 @@ The browser calls these as `/api/...`; the backend serves them at the root.
 | POST   | `/chat`                   | ask the AI assistant (streams NDJSON) |
 | GET    | `/chat/status`            | is the AI model online and pulled?    |
 
+**Internal port :9090** (never proxied by nginx; on EKS, only the `monitoring`
+namespace may reach it):
+
+| Method | Path              | What it does |
+| ------ | ----------------- | ------------ |
+| GET    | `/metrics`        | Prometheus metrics ([docs/observability.md](docs/observability.md)) |
+| POST   | `/alerts/webhook` | Alertmanager sends alerts here; the AI explains them ([docs/aiops.md](docs/aiops.md)) |
+| GET    | `/alerts`         | the last 50 alert explanations held by this pod |
+
 The AI assistant (**Ask DevBoard** button, bottom right) runs on a self-hosted
 Ollama model: no API keys, and your data stays local. See
 [docs/ai-assistant.md](docs/ai-assistant.md).
 
+---
+
+## The whole workflow, end to end
+
+### How the project was built, phase by phase
+
+Each phase is one commit on `main`, built on the previous one:
+
+| Phase | What was added | Why | Details |
+|---|---|---|---|
+| 1. Security | Trivy, gosec and npm audit scans. Distroless / nginx-unprivileged images, deps bumped, committed secrets removed | Images went from 5 CRITICAL + 85 HIGH CVEs to **0 CRITICAL / 0 HIGH** before anything is deployed | [phase1 report](docs/security/phase1-vulnerability-report.md) |
+| 2. AI assistant | `/chat` streaming from a self-hosted **Ollama** model that knows the project's tasks | An AI feature with no paid API and no data leaving the system | [ai-assistant.md](docs/ai-assistant.md) |
+| 3. CI/CD | 8 ordered DevSecOps stages, image tags pinned in git, manual promote to staging/prod | Every change is scanned and tested; git history *is* the deploy log | [cicd.md](docs/cicd.md) |
+| 4. Infrastructure | Terraform: VPC, **EKS 1.36** on Spot, ECR, GitHub OIDC, RDS, Pod Identity, Argo CD, ALB + NLB | Reproducible infra, no AWS keys anywhere, ~20 min to build and tear down | [infra.md](docs/infra.md) |
+| 5. GitOps apps | Helm chart per env, External Secrets, RDS with TLS, schema Job, hardening, NetworkPolicies, HPA, shared Ollama | Argo CD deploys dev / staging / prod from git; nothing secret in git | [gitops-apps.md](docs/gitops-apps.md) |
+| 6. Observability | App metrics + JSON logs, kube-prometheus-stack, Loki, Alloy, DevBoard dashboard and alerts | Golden signals per environment, logs in one place | [observability.md](docs/observability.md) |
+| 7. AIOps | Alertmanager → backend webhook → the AI model explains each alert | On-call gets "what's wrong and what to check" instead of a bare alert name | [aiops.md](docs/aiops.md) |
+
+### How a change travels from your laptop to prod
+
+```
+ 1. code ──► git push / pull request
+                │
+ 2. GitHub Actions: devsecops-pipeline.yml (every PR and every push to main)
+    ┌───────────────────────────────────────────────────────────────────────────┐
+    │ 01 secrets scan (gitleaks)  02 dependency scan (govulncheck, npm audit)   │
+    │ 03 code scan + tests (go vet/test, golangci-lint, gosec, eslint, vitest)  │
+    │ 04 Dockerfile lint (hadolint)  05 build images  06 Trivy image scan       │
+    │ ── a pull request stops here: every gate must pass to merge ──            │
+    │ 07 push  onkar1817/devboard-{backend,frontend}:<git-sha>  (+ ECR if on)   │
+    │ 08 deploy-dev: write that tag into deploy/envs/dev/values.yaml, commit    │
+    └───────────────────────────────────────────────────────────────────────────┘
+                │ (a git commit, not a kubectl command)
+ 3. Argo CD (in the cluster) notices the commit within ~3 min
+    └─ Application devboard-dev renders devboard-chart with
+       values.yaml + values-eks.yaml + deploy/envs/dev/values.yaml  ──► namespace dev
+       (External Secrets pulls the DB password from AWS Secrets Manager)
+                │
+ 4. You test on  http://<NLB>:8082  (dev)
+                │
+ 5. Promote: Actions → promote.yml → target=staging
+    re-scans dev's images, copies their tags to deploy/envs/staging ──► Argo CD ──► http://<NLB>:8081
+                │
+ 6. Promote: target=prod (needs approval on the 'prod' GitHub Environment)
+    ──► Argo CD ──► namespace prod on RDS, autoscaled  ──► http://<NLB>/
+                │
+ 7. Running in prod
+    backend :9090/metrics ──► Prometheus ──► Grafana dashboard  (http://<ALB>/grafana/)
+    every pod's logs ──────► Alloy ──► Loki ──► Grafana
+                │
+ 8. Something breaks ─► alert rule fires ─► Alertmanager ─► backend /alerts/webhook
+    ─► Ollama explains it ─► "AI alert explanations" panel in Grafana
+                │
+ 9. Roll back = revert the commit in deploy/envs/<env>/values.yaml (Argo CD syncs it)
+```
+
+The same artifact moves through every environment: the image tag built and
+scanned once in CI is the one that reaches prod. Nothing is `kubectl apply`-ed by
+hand, and the cluster always matches git (Argo CD self-heals manual edits).
+
+### What runs where on AWS
+
+```
+                               Internet
+            ┌──────────────────────┴──────────────────────────┐
+   ALB devboard-admin (your IP only)               NLB devboard-app (public)
+     /         → Argo CD                             :80 prod  :8081 staging  :8082 dev
+     /grafana  → Grafana                                     │
+                                                    Envoy Gateway (Gateway API)
+ ┌──────────────────────────── EKS 1.36 (Spot nodes, 2 AZs) ─┴──────────────────────┐
+ │ argocd        Argo CD + the root "platform" app (everything below comes from git)│
+ │ kube-system   LB Controller, Cluster Autoscaler, EBS CSI, metrics-server         │
+ │ external-secrets   ESO ◄── AWS Secrets Manager (Pod Identity, no keys)           │
+ │ dev, staging  frontend · backend · Postgres (EBS gp3)                            │
+ │ prod          frontend · backend (HPA 2-4) ─────────────► RDS Postgres 16 (TLS)  │
+ │ ollama        one shared LLM for all envs (10 GiB model volume)                  │
+ │ monitoring    Prometheus · Alertmanager · Grafana · Loki · Alloy                 │
+ └──────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
 ## CI/CD
 
-`devsecops-pipeline.yml` runs 8 stages in order: secrets scan → dependency scan →
-code scan + tests → Dockerfile lint → build → Trivy image scan → push → GitOps deploy.
-Every PR runs the blocking gates (tests, govulncheck, npm audit,
-gitleaks, and a Trivy image scan). Merges to `main` push SHA-tagged images and
-bump `deploy/envs/dev` for ArgoCD. Staging and prod are promoted by hand, with
-an approval step for prod. See [docs/cicd.md](docs/cicd.md).
+`devsecops-pipeline.yml` calls `01-secrets-scan.yml` … `08-deploy-dev.yml` in
+order. Every PR runs the blocking gates: tests, lint, govulncheck, npm audit,
+gitleaks, hadolint and a Trivy image scan. gosec reports to GitHub code scanning without blocking. Merges to `main` push SHA-tagged images and
+bump `deploy/envs/dev`. Staging and prod are promoted by hand with
+`promote.yml`, with an approval step for prod. See [docs/cicd.md](docs/cicd.md).
 
-## On AWS (EKS)
+GitHub setup: secrets `DOCKERHUB_USERNAME` / `DOCKERHUB_TOKEN`. For ECR, also set the
+variables `ECR_ENABLED=true`, `AWS_REGION` and `AWS_ROLE_ARN` (a Terraform output).
 
-Terraform builds the cluster ([docs/infra.md](docs/infra.md)). Argo CD then deploys
-everything else from git, including `devboard-chart` into `dev` / `staging` / `prod`
-(prod on RDS) and a shared Ollama, all behind one NLB. See
-[docs/gitops-apps.md](docs/gitops-apps.md). Prometheus, Grafana, Loki and the
-DevBoard dashboard and alerts are described in [docs/observability.md](docs/observability.md).
-Alerts are explained in plain English by the same self-hosted AI model
-([docs/aiops.md](docs/aiops.md)).
+## Run it on AWS (EKS)
+
+> 💰 **Not free tier.** About **$0.31/hour (~$7.50/day)** while it runs: EKS control
+> plane, NAT, Spot nodes, RDS, two load balancers and a few small volumes. Run
+> `terraform destroy` when you're done. Full table: [docs/infra.md](docs/infra.md#-cost--read-before-apply).
+
+```bash
+# 1. Terraform state bucket (once per account)
+cd infra/bootstrap && terraform init && terraform apply
+terraform output -raw backend_hcl > ../eks/backend.hcl
+
+# 2. The cluster + Argo CD (~20 min). Set api_allowed_cidrs to your IP/32 first.
+cd ../eks && cp terraform.tfvars.example terraform.tfvars
+terraform init -backend-config=backend.hcl
+terraform apply
+$(terraform output -raw kubeconfig_command)
+
+# 3. Watch Argo CD build everything else from git (~10 min)
+kubectl -n argocd get applications          # all Synced / Healthy
+
+# 4. Open it
+kubectl -n envoy-gateway-system get gateway devboard -o jsonpath='{.status.addresses[0].value}'   # app NLB
+terraform output argocd_access              # Argo CD
+terraform output grafana_access             # Grafana
+
+# 5. End of the day: delete the apps (their EBS volumes) and load balancers first
+kubectl -n argocd delete application devboard-dev devboard-staging devboard-prod ollama kube-prometheus-stack loki
+terraform destroy
+```
+
+Step by step, with checks: [docs/infra.md](docs/infra.md) (runbook) →
+[docs/gitops-apps.md](docs/gitops-apps.md) → [docs/observability.md](docs/observability.md) →
+[docs/aiops.md](docs/aiops.md).
 
 ## Folder layout
 
 ```
 .
-├── docker-compose.yml   starts frontend + backend + postgres together
-├── Makefile             short commands (make up, make down, ...)
-├── .env.example         template for settings (copy to .env)
-├── frontend/            React app (Vite). Serves the UI, forwards /api
-├── backend/             Go API (main.go + Dockerfile)
-└── init/postgres/       schema + example data, loaded on first start
+├── docker-compose.yml      local stack: frontend + backend + postgres + ollama
+├── Makefile                make up / down / logs / reset / smoke
+├── .env.example            local settings template (copy to .env)
+├── frontend/               React (Vite) app + nginx config (proxies /api)
+├── backend/                Go API: main.go, chat.go (AI), metrics.go, alerts.go (AIOps)
+├── init/postgres/          schema + seed data (safe to re-run)
+├── .github/workflows/      devsecops-pipeline.yml (stages 01-08) + promote.yml
+├── scripts/                gitops-set-image.sh / gitops-commit.sh (used by CI)
+├── devboard-chart/         Helm chart: values.yaml (Kind) + values-eks.yaml (EKS)
+├── deploy/envs/            dev / staging / prod values: the image tags Argo CD deploys
+├── gitops/platform/        Argo CD app-of-apps: controllers, Ollama, monitoring, the 3 envs
+├── infra/                  Terraform: bootstrap (state bucket) + eks (everything AWS)
+├── k8s/, kind/             plain manifests + Kind config, to learn Kubernetes by hand
+├── k8s/eks/, README_EKS.md the earlier eksctl + raw-manifest EKS setup (legacy, reference)
+└── docs/                   one doc per phase (see the table above)
 ```
 
----
+## Documentation index
 
-This repo intentionally ships without `.github/workflows` or `k8s/` — you'll
-build the CI/CD pipeline and the Kubernetes manifests yourself as part of the
-masterclass, starting from this working app.
-
-
+| Doc | Topic |
+|---|---|
+| [docs/kubernetes.md](docs/kubernetes.md), [helm.md](helm.md), [kind/README.md](kind/README.md) | Kubernetes and Helm on a local Kind cluster |
+| [docs/security/phase1-vulnerability-report.md](docs/security/phase1-vulnerability-report.md) | Phase 1: scans, findings, fixes |
+| [docs/ai-assistant.md](docs/ai-assistant.md) | Phase 2: the AI assistant |
+| [docs/cicd.md](docs/cicd.md) | Phase 3: pipeline and promotion |
+| [docs/infra.md](docs/infra.md) | Phase 4: Terraform, cost, runbook |
+| [docs/gitops-apps.md](docs/gitops-apps.md) | Phase 5: Helm per env, secrets, RDS, hardening |
+| [docs/observability.md](docs/observability.md) | Phase 6: metrics, logs, dashboard, alerts |
+| [docs/aiops.md](docs/aiops.md) | Phase 7: AI alert explanations |
+| [README_EKS.md](README_EKS.md) | the earlier manual EKS setup (legacy) |
