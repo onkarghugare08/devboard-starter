@@ -1,6 +1,11 @@
-# DevBoard (advanced) — UI + Go backend + Postgres. That's the whole stack.
+# DevBoard (advanced) — UI + Go backend + Postgres + self-hosted AI assistant.
 #
 #   browser ──▶ frontend (nginx :4173) ──/api──▶ backend (Go) ──▶ postgres
+#                                                      └──/chat──▶ ollama (LLM)
+#
+# The first `up` downloads the chat model once (~1 GB for qwen2.5:1.5b) into
+# the ollama volume. Until it finishes, the app works and the assistant
+# shows as offline.
 #
 # Every configurable value lives in .env — Compose loads it automatically and
 # fills in the ${...} placeholders below. Edit .env, not this file, to change
@@ -38,6 +43,8 @@ services:
     environment:
       PORT: "${BACKEND_PORT}"
       POSTGRES_URL: "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable"
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:1.5b}
     depends_on:
       postgres:
         condition: service_healthy
@@ -57,8 +64,42 @@ services:
     networks:
       -  webnet
 
+  # Self-hosted LLM for the AI assistant. Not published to the host: Ollama
+  # has no auth, so only the backend (same network) can reach it.
+  ollama:
+    image: ollama/ollama:${OLLAMA_VERSION:-latest}
+    container_name: devboard-ollama
+    volumes:
+      - ollama:/root/.ollama
+    environment:
+      OLLAMA_KEEP_ALIVE: 30m        # keep the model in RAM between questions
+      OLLAMA_NUM_PARALLEL: "2"      # matches the backend's CHAT_MAX_CONCURRENCY
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      -  webnet
+
+  # One-shot job: pull the chat model into the ollama volume, then exit.
+  # Re-running it is cheap: an already-pulled model is a no-op.
+  ollama-pull:
+    image: ollama/ollama:${OLLAMA_VERSION:-latest}
+    container_name: devboard-ollama-pull
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${OLLAMA_MODEL:-qwen2.5:1.5b}"]
+    restart: "no"
+    networks:
+      -  webnet
+
 volumes:
   pgdata:
+  ollama:
 
 networks:
     webnet:

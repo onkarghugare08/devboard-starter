@@ -78,6 +78,7 @@ func main() {
 	r.POST("/tasks", createTask)
 	r.PATCH("/tasks/:id", updateTask)
 	r.GET("/search", searchTasks)
+	registerChat(r)
 
 	port := env("PORT", "8080")
 	log.Printf("[backend] listening on :%s", port)

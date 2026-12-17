@@ -212,6 +212,12 @@ The browser calls these as `/api/...`; the backend serves them at the root.
 | PATCH  | `/tasks/:id`              | update a task (e.g. change status)    |
 | GET    | `/search?q=&project_id=N` | search tasks by title                 |
 | GET    | `/health`                 | health check                          |
+| POST   | `/chat`                   | ask the AI assistant (streams NDJSON) |
+| GET    | `/chat/status`            | is the AI model online and pulled?    |
+
+The AI assistant (**Ask DevBoard** button, bottom right) runs on a self-hosted
+Ollama model: no API keys, and your data stays local. See
+[docs/ai-assistant.md](docs/ai-assistant.md).
 
 ## Folder layout
 
