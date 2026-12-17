@@ -1,0 +1,32 @@
+# Creates ALBs/NLBs for Ingress / Service type LoadBalancer.
+# AWS access: Pod Identity role "<cluster>-aws-lbc" (infra/eks/pod-identity.tf),
+# bound to kube-system/aws-load-balancer-controller.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: aws-load-balancer-controller
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://aws.github.io/eks-charts
+    chart: aws-load-balancer-controller
+    targetRevision: {{ .Values.charts.awsLoadBalancerController | quote }}
+    helm:
+      valuesObject:
+        clusterName: {{ .Values.cluster.name }}
+        region: {{ .Values.cluster.region }}
+        # Set explicitly: nodes use IMDSv2 hop-limit 1, so pods can't look it up.
+        vpcId: {{ .Values.cluster.vpcId }}
+        replicaCount: 1
+        serviceAccount:
+          create: true
+          name: aws-load-balancer-controller
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  {{- include "platform.syncPolicy" . | nindent 2 }}

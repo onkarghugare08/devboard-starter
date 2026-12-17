@@ -1,0 +1,6 @@
+# Copy to backend.hcl (git-ignored) - or paste the bootstrap stack's `backend_hcl` output.
+bucket       = "devboard-tfstate-<ACCOUNT_ID>-ap-south-1"
+key          = "devboard/eks/terraform.tfstate"
+region       = "ap-south-1"
+encrypt      = true
+use_lockfile = true # S3-native state locking, no DynamoDB table

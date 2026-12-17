@@ -1,0 +1,12 @@
+# Copy to terraform.tfvars (git-ignored) and edit.
+
+# REQUIRED: who may reach the EKS API. Find your IP: curl -s https://checkip.amazonaws.com
+api_allowed_cidrs = ["203.0.113.7/32"]
+
+# Cost switches (see docs/infra.md for the numbers)
+# enable_nat_gateway = false        # save ~$40/mo: nodes go in public subnets
+# enable_rds         = false        # save ~$15/mo: prod uses in-cluster Postgres too
+# node_capacity_type = "ON_DEMAND"  # if Spot interruptions bother you
+
+# region             = "ap-south-1"
+# kubernetes_version = "1.36"

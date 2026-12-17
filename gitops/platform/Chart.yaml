@@ -1,0 +1,5 @@
+apiVersion: v2
+name: devboard-platform
+description: App-of-apps for cluster platform controllers, synced by Argo CD
+type: application
+version: 0.1.0

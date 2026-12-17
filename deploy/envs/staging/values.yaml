@@ -4,4 +4,11 @@
 backend:
   image: onkar1817/devboard-backend:cb39346
 frontend:
+  service:
+    type: ClusterIP # traffic arrives via the Gateway, not NodePorts
   image: onkar1817/devboard-frontend:cb39346
+
+# Expose through the shared Envoy Gateway NLB (listener "staging").
+namespace: staging
+gateway:
+  enabled: true

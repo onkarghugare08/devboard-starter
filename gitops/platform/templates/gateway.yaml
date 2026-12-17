@@ -1,0 +1,73 @@
+# Public entry point for the DevBoard app: ONE internet-facing NLB shared by
+# all environments, one listener (port) per environment. No domain or DNS needed:
+#
+#   http://<nlb-dns>/        -> prod     namespace
+#   http://<nlb-dns>:8081/   -> staging  namespace
+#   http://<nlb-dns>:8082/   -> dev      namespace
+#
+# Each env's HTTPRoute (shipped with the app chart) attaches to its own
+# listener via sectionName. A listener only accepts routes from its own
+# namespace, so dev can never hijack prod traffic.
+#
+# Wave 2 + SkipDryRun: applied after Envoy Gateway's CRDs exist; retried until then.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: devboard-public
+  namespace: envoy-gateway-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        replicas: {{ .Values.gateway.replicas }}
+      envoyService:
+        type: LoadBalancer
+        # Read by the AWS Load Balancer Controller -> NLB.
+        annotations:
+          service.beta.kubernetes.io/aws-load-balancer-type: external
+          service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+          service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
+          service.beta.kubernetes.io/aws-load-balancer-name: {{ printf "%s-app" .Values.cluster.name | trunc 32 }}
+          service.beta.kubernetes.io/aws-load-balancer-additional-resource-tags: Project=devboard
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: envoy-gateway
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  parametersRef:
+    group: gateway.envoyproxy.io
+    kind: EnvoyProxy
+    name: devboard-public
+    namespace: envoy-gateway-system
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: devboard
+  namespace: envoy-gateway-system
+  annotations:
+    argocd.argoproj.io/sync-wave: "2"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  gatewayClassName: envoy-gateway
+  listeners:
+    {{- range $env, $port := .Values.gateway.listeners }}
+    - name: {{ $env }}
+      protocol: HTTP
+      port: {{ $port }}
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $env }}
+    {{- end }}

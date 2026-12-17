@@ -1,0 +1,36 @@
+# Node autoscaling: grows/shrinks the managed node group between its
+# min/max (infra/eks var.node_size) based on pending pods.
+# AWS access: Pod Identity role "<cluster>-cluster-autoscaler".
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-autoscaler
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://kubernetes.github.io/autoscaler
+    chart: cluster-autoscaler
+    targetRevision: {{ .Values.charts.clusterAutoscaler | quote }}
+    helm:
+      valuesObject:
+        awsRegion: {{ .Values.cluster.region }}
+        autoDiscovery:
+          clusterName: {{ .Values.cluster.name }}
+        rbac:
+          serviceAccount:
+            create: true
+            name: cluster-autoscaler
+        extraArgs:
+          balance-similar-node-groups: true
+          skip-nodes-with-system-pods: false
+          expander: least-waste
+          scale-down-unneeded-time: 5m
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kube-system
+  {{- include "platform.syncPolicy" . | nindent 2 }}

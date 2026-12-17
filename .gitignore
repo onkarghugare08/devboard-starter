@@ -20,3 +20,12 @@ CLAUDE.md
 # (kubectl create secret / External Secrets Operator). See README_EKS.md.
 k8s/**/*secret*.yml
 k8s/**/*secret*.yaml
+
+# terraform: state, plans and local inputs stay off git (the lock file is committed)
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+infra/**/terraform.tfvars
+infra/**/backend.hcl

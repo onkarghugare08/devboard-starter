@@ -16,6 +16,14 @@ frontend:
       cpu: 250m
       memory: 128Mi
 
+# Public exposure through the shared Envoy Gateway (NLB) on EKS.
+# Off by default so the Kind setup is unchanged.
+gateway:
+  enabled: false
+  name: devboard
+  namespace: envoy-gateway-system
+  listener: ""   # defaults to .Values.namespace (dev / staging / prod)
+
 backend:
   image: onkar1817/devboard-backend:latest
   replicas: 1

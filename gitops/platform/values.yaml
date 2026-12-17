@@ -1,0 +1,30 @@
+# Filled in by Terraform (infra/eks/argocd.tf -> gitops_bridge_values) on the
+# root Application. The defaults below only make `helm template` work locally.
+cluster:
+  name: devboard
+  region: ap-south-1
+  vpcId: vpc-00000000000000000
+
+# Argo CD UI exposure (ALB). Also set by Terraform.
+argocd:
+  allowedCidrs: ["0.0.0.0/0"]
+  certificateArn: ""
+
+# Shared app Gateway (NLB): environment -> listener port.
+gateway:
+  replicas: 1
+  listeners:
+    prod: 80
+    staging: 8081
+    dev: 8082
+
+repo:
+  url: https://github.com/onkarghugare08/devboard-starter.git
+  targetRevision: main
+
+# Pinned upstream chart versions. Bump them here and Argo CD rolls them out.
+charts:
+  awsLoadBalancerController: 3.8.0
+  clusterAutoscaler: 9.61.0
+  envoyGateway: v1.10.1
+  externalSecrets: 2.15.0

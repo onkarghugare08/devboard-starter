@@ -1,0 +1,24 @@
+# Envoy Gateway (Gateway API implementation). The chart also installs the
+# Gateway API CRDs (v1.6.1) through its bundled crds subchart, so do NOT
+# kubectl-apply the upstream CRDs separately (field-manager conflicts, see
+# README_EKS §4).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: envoy-gateway
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    # OCI Helm repo, registered in Argo CD by infra/eks/argocd.tf (configs.repositories)
+    repoURL: docker.io/envoyproxy
+    chart: gateway-helm
+    targetRevision: {{ .Values.charts.envoyGateway | quote }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: envoy-gateway-system
+  {{- include "platform.syncPolicy" . | nindent 2 }}
