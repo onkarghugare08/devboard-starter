@@ -1,0 +1,125 @@
+# Promote the exact images running in one environment to the next one:
+#
+#   dev -> staging      (target: staging)
+#   staging -> prod     (target: prod, needs approval on the "prod" Environment)
+#
+# Nothing is rebuilt: the same image tags move forward. Before the commit,
+# the images are re-scanned, because a CVE published since the build
+# should stop a promotion.
+
+name: Promote
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Environment to promote INTO"
+        required: true
+        type: choice
+        options: [staging, prod]
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan + re-scan (${{ inputs.target }})
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      backend: ${{ steps.read.outputs.backend }}
+      frontend: ${{ steps.read.outputs.frontend }}
+      source: ${{ steps.read.outputs.source }}
+      changed: ${{ steps.read.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read source and target images
+        id: read
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            staging) SOURCE=dev ;;
+            prod)    SOURCE=staging ;;
+            *) echo "unknown target $TARGET" >&2; exit 1 ;;
+          esac
+          src="deploy/envs/$SOURCE/values.yaml"
+          dst="deploy/envs/$TARGET/values.yaml"
+          backend=$(yq '.backend.image' "$src")
+          frontend=$(yq '.frontend.image' "$src")
+          changed=true
+          if [ "$backend" = "$(yq '.backend.image' "$dst")" ] && [ "$frontend" = "$(yq '.frontend.image' "$dst")" ]; then
+            changed=false
+          fi
+          {
+            echo "source=$SOURCE"
+            echo "backend=$backend"
+            echo "frontend=$frontend"
+            echo "changed=$changed"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Promote $SOURCE -> $TARGET"
+            echo "| | image |"
+            echo "|---|---|"
+            echo "| backend | \`$backend\` |"
+            echo "| frontend | \`$frontend\` |"
+            [ "$changed" = true ] || echo "_$TARGET already runs these images: nothing to promote._"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Images exist in the registry
+        if: steps.read.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          docker buildx imagetools inspect "${{ steps.read.outputs.backend }}" > /dev/null
+          docker buildx imagetools inspect "${{ steps.read.outputs.frontend }}" > /dev/null
+
+      - name: Re-scan backend (CRITICAL/HIGH with a fix blocks)
+        if: steps.read.outputs.changed == 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.read.outputs.backend }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore
+
+      - name: Re-scan frontend (CRITICAL/HIGH with a fix blocks)
+        if: steps.read.outputs.changed == 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: ${{ steps.read.outputs.frontend }}
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore
+          skip-setup-trivy: true
+
+  promote:
+    name: Promote to ${{ inputs.target }}
+    needs: plan
+    if: needs.plan.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    # Protection rules (required reviewers on "prod") pause the job here.
+    environment: ${{ inputs.target }}
+    permissions:
+      contents: write
+    concurrency:
+      group: gitops-main
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Write and commit
+        env:
+          TARGET: ${{ inputs.target }}
+          SOURCE: ${{ needs.plan.outputs.source }}
+          BACKEND: ${{ needs.plan.outputs.backend }}
+          FRONTEND: ${{ needs.plan.outputs.frontend }}
+        run: |
+          set -euo pipefail
+          ./scripts/gitops-set-image.sh "deploy/envs/$TARGET/values.yaml" "$BACKEND" "$FRONTEND"
+          ./scripts/gitops-commit.sh \
+            "chore(gitops): promote $SOURCE -> $TARGET (${BACKEND##*:}) [skip ci]" \
+            "deploy/envs/$TARGET/values.yaml"

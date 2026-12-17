@@ -219,6 +219,13 @@ The AI assistant (**Ask DevBoard** button, bottom right) runs on a self-hosted
 Ollama model: no API keys, and your data stays local. See
 [docs/ai-assistant.md](docs/ai-assistant.md).
 
+## CI/CD
+
+Every PR runs blocking test and security gates (tests, govulncheck, npm audit,
+gitleaks, and a Trivy image scan). Merges to `main` push SHA-tagged images and
+bump `deploy/envs/dev` for ArgoCD. Staging and prod are promoted by hand, with
+an approval step for prod. See [docs/cicd.md](docs/cicd.md).
+
 ## Folder layout
 
 ```

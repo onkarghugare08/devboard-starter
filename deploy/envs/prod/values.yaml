@@ -1,0 +1,8 @@
+# DevBoard - prod environment overrides for devboard-chart.
+# Changed only by .github/workflows/promote.yml (target: prod), copying staging.
+# Requires approval on the 'prod' GitHub Environment.
+# Do not edit the image lines by hand: git history here IS the deploy log.
+backend:
+  image: onkar1817/devboard-backend:cb39346
+frontend:
+  image: onkar1817/devboard-frontend:cb39346

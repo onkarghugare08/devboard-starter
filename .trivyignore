@@ -1,0 +1,9 @@
+# Trivy suppressions for the CI image gate (.github/workflows/pipeline.yml).
+#
+# Every entry needs: the CVE id, a reason, and an expiry date. Trivy drops an
+# entry automatically after its exp: date, so suppressions cannot live forever.
+# Prefer fixing over ignoring. The gate already skips CVEs with no fix available.
+#
+# Example:
+# CVE-2026-00000 exp:2027-03-31
+#   reason: only reachable via /debug handler, not compiled into release builds
