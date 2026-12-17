@@ -30,7 +30,7 @@ provider "aws" {
 variable "region" {
   description = "AWS region for the state bucket (use the same region as the main stack)"
   type        = string
-  default     = "ap-south-1"
+  default     = "us-west-2"
 }
 
 data "aws_caller_identity" "current" {}

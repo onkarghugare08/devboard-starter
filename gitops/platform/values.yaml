@@ -2,7 +2,7 @@
 # root Application. The defaults below only make `helm template` work locally.
 cluster:
   name: devboard
-  region: ap-south-1
+  region: us-west-2
   vpcId: vpc-00000000000000000
 
 # Prod database (RDS), set by Terraform. Empty = prod uses an in-cluster Postgres.

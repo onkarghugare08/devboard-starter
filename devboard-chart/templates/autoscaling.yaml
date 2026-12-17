@@ -24,7 +24,7 @@ spec:
           type: Utilization
           averageUtilization: {{ $c.autoscaling.targetCPUUtilizationPercentage }}
 ---
-# Keeps one pod up while the Cluster Autoscaler drains a node, or when a Spot node is reclaimed.
+# Keeps one pod up while a node is drained (Cluster Autoscaler scale-down, node upgrades).
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:

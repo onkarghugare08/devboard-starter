@@ -3,7 +3,7 @@
 # Secrets copies it into monitoring/grafana-admin.
 #
 #   aws secretsmanager get-secret-value --secret-id devboard/grafana/admin \
-#     --query SecretString --output text --region ap-south-1
+#     --query SecretString --output text --region us-west-2
 
 # Shared bearer token: Alertmanager -> backend /alerts/webhook (Phase 7).
 resource "random_password" "alert_webhook" {

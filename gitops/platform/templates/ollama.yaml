@@ -1,7 +1,7 @@
 {{- if .Values.ollama.enabled }}
 # Self-hosted LLM for the AI assistant (Phase 2), shared by dev/staging/prod.
 # One instance instead of three saves ~2 GiB of RAM per environment on 8 GiB
-# Spot nodes. No paid LLM API. The backend's OLLAMA_URL points here
+# nodes. No paid LLM API. The backend's OLLAMA_URL points here
 # (devboard-chart/values-eks.yaml). CPU-only: answers take a few seconds.
 apiVersion: argoproj.io/v1alpha1
 kind: Application

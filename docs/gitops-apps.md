@@ -83,8 +83,8 @@ env namespaces. The only cluster-scoped kind it allows is `Namespace`.
 ## Autoscaling
 
 - **Prod**: HPA on backend and frontend (2–4 pods, 70% CPU of a 50m request), plus a
-  PDB with `minAvailable: 1`. Draining a node (Cluster Autoscaler, or a Spot interruption) keeps one pod serving.
-- **Nodes**: Cluster Autoscaler (Phase 4) adds Spot nodes when pods are Pending, up to 4.
+  PDB with `minAvailable: 1`. Draining a node (Cluster Autoscaler scale-down, node upgrades) keeps one pod serving.
+- **Nodes**: Cluster Autoscaler (Phase 4) adds `m7i-flex.large` nodes when pods are Pending, up to 3.
 - dev/staging: 1 replica each, to save RAM.
 
 ## Ollama

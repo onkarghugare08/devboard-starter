@@ -258,7 +258,7 @@ Each phase is one commit on `main`, built on the previous one:
 | 1. Security | Trivy, gosec and npm audit scans. Distroless / nginx-unprivileged images, deps bumped, committed secrets removed | Images went from 5 CRITICAL + 85 HIGH CVEs to **0 CRITICAL / 0 HIGH** before anything is deployed | [phase1 report](docs/security/phase1-vulnerability-report.md) |
 | 2. AI assistant | `/chat` streaming from a self-hosted **Ollama** model that knows the project's tasks | An AI feature with no paid API and no data leaving the system | [ai-assistant.md](docs/ai-assistant.md) |
 | 3. CI/CD | 8 ordered DevSecOps stages, image tags pinned in git, manual promote to staging/prod | Every change is scanned and tested; git history *is* the deploy log | [cicd.md](docs/cicd.md) |
-| 4. Infrastructure | Terraform: VPC, **EKS 1.36** on Spot, ECR, GitHub OIDC, RDS, Pod Identity, Argo CD, ALB + NLB | Reproducible infra, no AWS keys anywhere, ~20 min to build and tear down | [infra.md](docs/infra.md) |
+| 4. Infrastructure | Terraform: VPC, **EKS 1.36** on `m7i-flex.large`, ECR, GitHub OIDC, RDS, Pod Identity, Argo CD, ALB + NLB | Reproducible infra, no AWS keys anywhere, ~20 min to build and tear down | [infra.md](docs/infra.md) |
 | 5. GitOps apps | Helm chart per env, External Secrets, RDS with TLS, schema Job, hardening, NetworkPolicies, HPA, shared Ollama | Argo CD deploys dev / staging / prod from git; nothing secret in git | [gitops-apps.md](docs/gitops-apps.md) |
 | 6. Observability | App metrics + JSON logs, kube-prometheus-stack, Loki, Alloy, DevBoard dashboard and alerts | Golden signals per environment, logs in one place | [observability.md](docs/observability.md) |
 | 7. AIOps | Alertmanager → backend webhook → the AI model explains each alert | On-call gets "what's wrong and what to check" instead of a bare alert name | [aiops.md](docs/aiops.md) |
@@ -314,7 +314,7 @@ hand, and the cluster always matches git (Argo CD self-heals manual edits).
      /         → Argo CD                             :80 prod  :8081 staging  :8082 dev
      /grafana  → Grafana                                     │
                                                     Envoy Gateway (Gateway API)
- ┌──────────────────────────── EKS 1.36 (Spot nodes, 2 AZs) ─┴──────────────────────┐
+ ┌──────────────────────── EKS 1.36 (m7i-flex.large, 2 AZs) ─┴──────────────────────┐
  │ argocd        Argo CD + the root "platform" app (everything below comes from git)│
  │ kube-system   LB Controller, Cluster Autoscaler, EBS CSI, metrics-server         │
  │ external-secrets   ESO ◄── AWS Secrets Manager (Pod Identity, no keys)           │
@@ -340,9 +340,11 @@ variables `ECR_ENABLED=true`, `AWS_REGION` and `AWS_ROLE_ARN` (a Terraform outpu
 
 ## Run it on AWS (EKS)
 
-> 💰 **Not free tier.** About **$0.31/hour (~$7.50/day)** while it runs: EKS control
-> plane, NAT, Spot nodes, RDS, two load balancers and a few small volumes. Run
-> `terraform destroy` when you're done. Full table: [docs/infra.md](docs/infra.md#-cost--read-before-apply).
+> 💰 **Region us-west-2, nodes `m7i-flex.large` (free-tier eligible).** EKS itself has no
+> free tier, so on the AWS Free Plan everything is paid from your credits: about
+> **$0.43/hour (~$10/day)** while it runs (EKS control plane, NAT, 2 nodes, RDS, two
+> load balancers, small volumes). Run `terraform destroy` after every session.
+> Full table: [docs/infra.md](docs/infra.md#-cost--read-before-apply).
 
 ```bash
 # 1. Terraform state bucket (once per account)

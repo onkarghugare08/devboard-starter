@@ -87,9 +87,9 @@ variable "kubernetes_version" {
 }
 
 variable "node_capacity_type" {
-  description = "SPOT (~70% cheaper, can be interrupted) or ON_DEMAND"
+  description = "ON_DEMAND (default: free-tier eligible types like m7i-flex.large are billed on demand, from Free Plan credits) or SPOT (cheaper, can be interrupted; not covered by the free tier)"
   type        = string
-  default     = "SPOT"
+  default     = "ON_DEMAND"
 
   validation {
     condition     = contains(["SPOT", "ON_DEMAND"], var.node_capacity_type)
@@ -98,9 +98,9 @@ variable "node_capacity_type" {
 }
 
 variable "node_instance_types" {
-  description = "Instance types for the node group. Several similar 8 GiB types make Spot capacity more reliable (Ollama needs ~2-3 GiB)."
+  description = "Instance types for the node group. m7i-flex.large (2 vCPU, 8 GiB) is AWS Free Tier eligible and has the RAM Ollama + Prometheus need. For SPOT, list several similar 8 GiB types (e.g. m7i-flex.large, m6i.large, t3.large) so capacity is easier to get."
   type        = list(string)
-  default     = ["t3.large", "t3a.large", "m5.large", "m6i.large"]
+  default     = ["m7i-flex.large"]
 }
 
 variable "node_size" {
@@ -110,9 +110,10 @@ variable "node_size" {
     max     = number
     desired = number
   })
+  # max 3 caps how fast an autoscaling burst can spend Free Plan credits.
   default = {
     min     = 2
-    max     = 4
+    max     = 3
     desired = 2
   }
 
@@ -125,7 +126,7 @@ variable "node_size" {
 variable "region" {
   description = "AWS region"
   type        = string
-  default     = "ap-south-1"
+  default     = "us-west-2"
 }
 
 variable "vpc_cidr" {

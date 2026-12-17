@@ -6,7 +6,8 @@ api_allowed_cidrs = ["203.0.113.7/32"]
 # Cost switches (see docs/infra.md for the numbers)
 # enable_nat_gateway = false        # save ~$40/mo: nodes go in public subnets
 # enable_rds         = false        # save ~$15/mo: prod uses in-cluster Postgres too
-# node_capacity_type = "ON_DEMAND"  # if Spot interruptions bother you
+# node_capacity_type = "SPOT"       # cheaper, but interruptible and not free-tier
+# node_instance_types = ["m7i-flex.large", "m6i.large", "t3.large"]   # several types help SPOT
 
-# region             = "ap-south-1"
+# region             = "us-west-2"
 # kubernetes_version = "1.36"

@@ -77,7 +77,7 @@ The ECR steps are wired up but skipped until you set these repository **variable
 | Variable | Example |
 |---|---|
 | `ECR_ENABLED` | `true` |
-| `AWS_REGION` | `ap-south-1` |
+| `AWS_REGION` | `us-west-2` |
 | `AWS_ROLE_ARN` | `arn:aws:iam::<acct>:role/devboard-github-actions` |
 
 Auth uses GitHub OIDC (`id-token: write`), so no AWS keys are stored in GitHub. Phase 4's Terraform will create the OIDC provider, the role (trusting only `repo:onkarghugare08/devboard-starter:ref:refs/heads/main`), and the `devboard-backend` / `devboard-frontend` repos with immutable tags and a lifecycle policy.

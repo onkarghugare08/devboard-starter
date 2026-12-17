@@ -8,7 +8,7 @@ infra/
 ├── bootstrap/        # one-time: S3 bucket for Terraform state (local state)
 └── eks/              # the platform (state in S3, S3-native locking)
     ├── vpc.tf          VPC: 2 AZs × public / private / database subnets, 1 NAT
-    ├── eks.tf          EKS 1.36, managed node group (Spot, AL2023), addons
+    ├── eks.tf          EKS 1.36, managed node group (on-demand m7i-flex.large, AL2023), addons
     ├── pod-identity.tf IAM roles for EBS CSI, LB Controller, Cluster Autoscaler, External Secrets
     ├── ecr.tf          devboard-backend / devboard-frontend (immutable tags, scan on push)
     ├── github-oidc.tf  GitHub Actions → AWS role that can only push to those 2 repos
@@ -100,7 +100,7 @@ bump its version in `gitops/platform/values.yaml` and push.
 | Cluster | EKS **1.36**, public API **locked to your IP**, private endpoint on | matches the Kind cluster; no open API |
 | Access | EKS access entries (no `aws-auth` ConfigMap); you are admin | modern, auditable |
 | Secrets at rest | EKS envelope encryption with KMS (module default) | Kubernetes Secrets encrypted in etcd |
-| Nodes | 2–4 × 8 GiB (`t3.large`/`t3a.large`/`m5.large`/`m6i.large`), **Spot**, 40 GiB gp3, IMDSv2 hop-limit 1 | Ollama + Prometheus need the RAM; Spot is ~70% cheaper; pods can't steal node creds |
+| Nodes | 2–3 × **`m7i-flex.large`** (2 vCPU, 8 GiB), **on-demand**, 40 GiB gp3, IMDSv2 hop-limit 1 | free-tier eligible; Ollama + Prometheus need the 8 GiB; pods can't steal node creds |
 | Addons | vpc-cni, kube-proxy, coredns, pod-identity-agent, **EBS CSI**, **metrics-server** | storage for Postgres/Ollama; metrics for HPA |
 | Controller IAM | **EKS Pod Identity**, one role per controller | least privilege, no node-wide permissions; IRSA disabled |
 | Registry | ECR, **IMMUTABLE** tags, scan on push, keep last 15 | a scanned SHA tag can never be replaced |
@@ -122,28 +122,44 @@ these exact ServiceAccounts, which the Pod Identity roles are bound to:
 
 ## 💰 Cost — read before `apply`
 
-Rough on-demand prices for **ap-south-1**, Dec 2026. Check the AWS Pricing Calculator for exact numbers.
+Defaults: **us-west-2 (Oregon)**, nodes **on-demand `m7i-flex.large`** (2 vCPU / 8 GiB).
+These are rough on-demand prices from Dec 2026. Check the AWS Pricing Calculator for exact numbers.
 
 | Item | ~$/hour | ~$/month (24×7) |
 |---|---|---|
 | EKS control plane | 0.10 | 73 |
-| NAT gateway (+ its public IPv4) | 0.06 | 45 |
-| 2 × 8 GiB Spot nodes | 0.06 | 44 |
-| Node EBS 2 × 40 GiB gp3 | 0.01 | 7 |
-| RDS db.t4g.micro + 20 GiB | 0.025 | 18 |
-| KMS key, 3 secrets, logs, ECR | — | ~4 |
+| NAT gateway (+ its public IPv4) | 0.05 | 37 |
+| 2 × `m7i-flex.large` on-demand | 0.19 | 140 |
+| Node EBS 2 × 40 GiB gp3 | 0.01 | 6.4 |
+| RDS db.t4g.micro + 20 GiB | 0.02 | 14 |
+| KMS key, 5 secrets, logs, ECR | — | ~5 |
 | EBS for PVCs: Ollama 10 GiB + 2 × 1 GiB Postgres (Phase 5) | — | ~1 |
 | EBS for Prometheus 10 GiB + Loki 10 GiB (Phase 6) | — | ~1.6 |
-| 3rd Spot node if the autoscaler needs it (Phase 6 load) | 0.03 | ~22 |
-| ALB for Argo CD (+ LCUs) | 0.025 | 18 |
+| ALB for Argo CD + Grafana (+ LCUs) | 0.025 | 18 |
 | NLB for the app (+ LCUs) | 0.025 | 18 |
-| **Total** | **≈ 0.31** | **≈ 225** |
+| **Total** | **≈ 0.43** | **≈ 315** |
+| 3rd node, only if the autoscaler needs it (max is 3) | +0.10 | +70 |
 
-**This is not free tier.** EKS has no free tier. AWS Free Plan credits will cover it, but at about $7.50/day if left running.
+### On the AWS Free Plan (free account plan)
+
+- **`m7i-flex.large` is free-tier eligible.** Check yours with
+  `aws ec2 describe-instance-types --filters Name=free-tier-eligible,Values=true --region us-west-2`.
+  "Eligible" means it can run on the free plan. Its hours, the EKS control plane,
+  NAT, load balancers and RDS are all **paid from your sign-up credits** ($100, up to $200).
+  EKS has no free tier.
+- At about **$10/day** when left running 24×7, $100 of credits lasts about **10 days**.
+  If you **destroy it after each session**, a 4-hour session costs ~$2 and $100 covers ~50 sessions.
+- The free plan ends after 6 months **or when the credits run out, and the account then
+  closes**. Set an AWS Budget alert (Billing → Budgets) at, say, $50 and $80.
+- **Spot** is cheaper but isn't free tier, and free-plan accounts may not be able to use
+  it. That's why the default is `ON_DEMAND`. On a paid plan you can switch with
+  `node_capacity_type = "SPOT"` and several instance types (see `terraform.tfvars.example`).
+
+### Saving credits
 
 - **Tear it down when you're done for the day** (`terraform destroy`, about 15 min). Re-creating takes about 20 min. Only the state bucket is kept, at a few cents.
-- `enable_nat_gateway = false` saves about $40/month: nodes move to public subnets with public IPs, still behind security groups.
-- `enable_rds = false` saves about $18/month while you're only working on dev.
+- `enable_nat_gateway = false` saves about $37/month: nodes move to public subnets with public IPs, still behind security groups.
+- `enable_rds = false` saves about $14/month: prod uses an in-cluster Postgres like dev/staging.
 
 ## Runbook
 
@@ -153,7 +169,7 @@ Prereqs: Terraform ≥ 1.14, AWS CLI v2, credentials for an IAM user/role with a
 # 1. state bucket (once per account)
 cd infra/bootstrap
 terraform init
-terraform apply                              # creates devboard-tfstate-<acct>-ap-south-1
+terraform apply                              # creates devboard-tfstate-<acct>-us-west-2
 terraform output -raw backend_hcl > ../eks/backend.hcl
 
 # 2. the platform
@@ -173,7 +189,7 @@ kubectl -n argocd port-forward svc/argocd-server 8080:443
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d
 
 # 5. turn on ECR in CI (GitHub → Settings → Secrets and variables → Variables)
-#    ECR_ENABLED=true  AWS_REGION=ap-south-1  AWS_ROLE_ARN=$(terraform output -raw github_actions_role_arn)
+#    ECR_ENABLED=true  AWS_REGION=us-west-2  AWS_ROLE_ARN=$(terraform output -raw github_actions_role_arn)
 
 # 6. end of day: delete the app Applications (their PVCs are EBS volumes) and
 #    load balancers first.
@@ -182,7 +198,7 @@ kubectl get pvc -A                                              # wait until emp
 #    Then the load balancers. The LB Controller creates them
 #    outside Terraform, and they would block deleting the VPC.
 kubectl get ingress,svc -A | grep -iE 'ingress|LoadBalancer'   # delete these (or their Argo CD apps)
-aws elbv2 describe-load-balancers --region ap-south-1 --query 'LoadBalancers[].LoadBalancerName'   # wait until empty
+aws elbv2 describe-load-balancers --region us-west-2 --query 'LoadBalancers[].LoadBalancerName'   # wait until empty
 terraform destroy
 ```
 
