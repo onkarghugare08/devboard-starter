@@ -2,6 +2,9 @@
 
 > ## ⚠️ Legacy guide: kept for learning, not the current setup
 >
+> **To run the current setup, follow every command in order here:**
+> [README → Run it on AWS (EKS), step by step](README.md#run-it-on-aws-eks-step-by-step).
+>
 > This page is the **first** EKS setup: `eksctl`, `helm install` by hand, and an Argo CD
 > app that applies the raw manifests in `k8s/eks/`. It's a good way to understand each
 > piece, but the project has since moved on:

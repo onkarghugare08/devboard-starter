@@ -31,7 +31,41 @@ browser ─► frontend (React, nginx) ─/api─► backend (Go) ─► Postgre
 | Run it on my laptop | [Part 2: Docker Compose](#part-2--the-easy-way-docker-compose) (or Part 1 to learn it by hand) |
 | See the whole journey and how a change reaches prod | [The whole workflow](#the-whole-workflow-end-to-end) |
 | Run it on Kubernetes locally | [docs/kubernetes.md](docs/kubernetes.md) and [kind/README.md](kind/README.md) |
-| Put it on AWS | [Run it on AWS](#run-it-on-aws-eks) |
+| Put it on AWS, every command in order | [Run it on AWS, step by step](#run-it-on-aws-eks-step-by-step) |
+| See it running | [Screenshots](#screenshots) |
+
+---
+
+## Screenshots
+
+Running on AWS EKS (us-west-2), deployed by Argo CD from this repo.
+
+**The app on prod, with the self-hosted AI assistant answering from the database**
+![DevBoard on prod with the AI assistant](docs/images/app-ai-assistant.png)
+
+**CI: the 8-stage DevSecOps pipeline, all gates green**
+![DevSecOps pipeline](docs/images/pipeline.png)
+
+**Promotion to prod, after manual approval**
+![Promote to prod](docs/images/promote-prod-approval.png)
+
+**Argo CD: every platform and app component Synced / Healthy**
+![Argo CD applications](docs/images/argocd-apps.png)
+
+**Argo CD: the prod app tree (Deployments, ReplicaSets, Pods, HPA, schema Job)**
+![Argo CD prod tree](docs/images/argocd-prod-tree.png)
+
+**kubectl: nodes, prod pods and Argo CD apps**
+![kubectl output](docs/images/kubectl-terminal.png)
+
+<details>
+<summary>AWS console: EKS, ECR and RDS</summary>
+
+![EKS cluster](docs/images/eks-cluster.png)
+![ECR repositories](docs/images/ecr-repos.png)
+![RDS prod database](docs/images/rds-prod.png)
+
+</details>
 
 ---
 
@@ -170,6 +204,9 @@ Stop it:
 ```bash
 docker compose down
 ```
+
+If the backend keeps logging `waiting for postgres`, an old database volume is
+using a different password. See [If something goes wrong](#if-something-goes-wrong).
 
 | Piece    | Open in browser / curl        | Notes                                   |
 | -------- | ----------------------------- | --------------------------------------- |
@@ -346,7 +383,7 @@ and that's what Kind pulls. On EKS, set the variables `ECR_ENABLED=true`, `AWS_R
 and deploys from ECR. Go is pinned with `toolchain go1.27.5` in `backend/go.mod`, so CI
 tests and scans the same Go the image is built with. See [docs/cicd.md](docs/cicd.md#enabling-ecr-after-phase-4).
 
-## Run it on AWS (EKS)
+## Run it on AWS (EKS), step by step
 
 > 💰 **Region us-west-2, nodes `m7i-flex.large` (free-tier eligible).** EKS itself has no
 > free tier, so on the AWS Free Plan everything is paid from your credits: about
@@ -354,40 +391,221 @@ tests and scans the same Go the image is built with. See [docs/cicd.md](docs/cic
 > load balancers, small volumes). Run `terraform destroy` after every session.
 > Full table: [docs/infra.md](docs/infra.md#-cost--read-before-apply).
 
+This is the exact sequence used to bring the platform up from an empty AWS
+account, in order. Commands are bash (Git Bash on Windows works). Run them from
+the repo root unless a step says `cd`.
+
+### Step 0: Tools and login (once)
+
+You need **Terraform ≥ 1.14**, **AWS CLI v2**, **kubectl**, **helm** and the
+**GitHub CLI** (`gh`), all logged in:
+
 ```bash
-# 1. Terraform state bucket (once per account)
-cd infra/bootstrap && terraform init && terraform apply
+terraform version
+aws sts get-caller-identity      # shows your account and IAM user
+aws configure get region         # us-west-2
+gh auth status                   # logged in to the repo's owner
+```
+
+### Step 1: A budget alert (once per account)
+
+EKS bills by the hour, so set an email alert before creating anything. This one
+emails you at 50 %, 80 % and 100 % of $20/month, and when the forecast passes $20:
+
+```bash
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+EMAIL=you@example.com            # your address
+
+aws budgets create-budget --account-id "$ACCOUNT" \
+  --budget '{"BudgetName":"devboard-monthly-20usd","BudgetLimit":{"Amount":"20","Unit":"USD"},"TimeUnit":"MONTHLY","BudgetType":"COST"}' \
+  --notifications-with-subscribers "$(for t in 50:ACTUAL 80:ACTUAL 100:ACTUAL 100:FORECASTED; do
+      printf '{"Notification":{"NotificationType":"%s","ComparisonOperator":"GREATER_THAN","Threshold":%s,"ThresholdType":"PERCENTAGE"},"Subscribers":[{"SubscriptionType":"EMAIL","Address":"%s"}]}\n' "${t#*:}" "${t%%:*}" "$EMAIL"
+    done | paste -sd, | sed 's/^/[/;s/$/]/')"
+```
+
+### Step 2: Allow your IP
+
+Only your IP can reach the EKS API, Argo CD and Grafana. The app itself is public.
+
+```bash
+curl -s https://checkip.amazonaws.com                 # e.g. 203.0.113.7
+cp infra/eks/terraform.tfvars.example infra/eks/terraform.tfvars
+# edit infra/eks/terraform.tfvars:  api_allowed_cidrs = ["203.0.113.7/32"]
+```
+
+`terraform.tfvars` is git-ignored. If your IP changes later, edit it and re-apply (step 4).
+
+### Step 3: The Terraform state bucket (once per account)
+
+A small versioned, encrypted S3 bucket that stores the main stack's state.
+It is protected from `destroy`, so it survives between sessions (it costs cents).
+
+```bash
+cd infra/bootstrap
+terraform init
+terraform plan -out=bootstrap.tfplan        # 7 to add: the bucket + its settings
+terraform apply bootstrap.tfplan
 terraform output -raw backend_hcl > ../eks/backend.hcl
+cd ../..
+```
 
-# 2. The cluster + Argo CD (~20 min). Set api_allowed_cidrs to your IP/32 first.
-cd ../eks && cp terraform.tfvars.example terraform.tfvars
-terraform init -backend-config=backend.hcl
-terraform apply
-$(terraform output -raw kubeconfig_command)
+### Step 4: The cluster, network, RDS, ECR and Argo CD (~20 min)
 
-# 3. Watch Argo CD build everything else from git (~10 min)
-kubectl -n argocd get applications          # all Synced / Healthy
+```bash
+cd infra/eks
+terraform init -backend-config=backend.hcl   # add -reconfigure if it was ever inited elsewhere
+terraform plan -out=eks.tfplan               # 103 to add on an empty account
+terraform apply eks.tfplan                   # the meter starts here
+```
 
-# 3b. Push and deploy images from ECR instead of Docker Hub (once per apply)
+What the 103 resources are: VPC over 2 AZs with 1 NAT gateway (24), EKS 1.36 and
+its node group of 2 × m7i-flex.large (38), Pod Identity roles for the controllers (15),
+2 ECR repos (4), GitHub OIDC role (3), RDS Postgres for prod (4), generated
+passwords in Secrets Manager (8), and the Argo CD Helm release + root app.
+
+### Step 5: Connect kubectl and watch Argo CD build the rest (~10 min)
+
+```bash
+$(terraform output -raw kubeconfig_command)  # aws eks update-kubeconfig --region us-west-2 --name devboard
+kubectl get nodes                            # 2 nodes, Ready
+kubectl -n argocd get applications           # wait until all 12 are Synced / Healthy
+kubectl get pods -n dev; kubectl get pods -n staging; kubectl get pods -n prod
+```
+
+Argo CD installs everything else from git (`gitops/platform`): the load balancer
+controller, cluster autoscaler, External Secrets, Envoy Gateway, Ollama (it pulls
+the model by itself), Prometheus, Grafana, Loki, Alloy, and the three DevBoard
+environments. Nothing is `kubectl apply`-ed by hand.
+
+At this point the app runs, but on whatever image tags git had last. The next
+steps build the current code and push it through the environments.
+
+### Step 6: Let GitHub Actions push to ECR (once per apply)
+
+These repo variables come from Terraform outputs. CI logs in to AWS with OIDC,
+so no AWS keys are stored in GitHub.
+
+```bash
 gh variable set ECR_ENABLED  --body true
 gh variable set AWS_REGION   --body us-west-2
 gh variable set AWS_ROLE_ARN --body "$(terraform output -raw github_actions_role_arn)"
 gh variable set ECR_REGISTRY --body "$(terraform output -raw ecr_registry)"
-gh workflow run devsecops-pipeline.yml --ref main   # images -> ECR, dev -> ECR refs
-
-# 4. Open it
-kubectl -n envoy-gateway-system get gateway devboard -o jsonpath='{.status.addresses[0].value}'   # app NLB
-terraform output argocd_access              # Argo CD
-terraform output grafana_access             # Grafana
-
-# 5. End of the day: delete the apps (their EBS volumes) and load balancers first
-kubectl -n argocd delete application devboard-dev devboard-staging devboard-prod ollama kube-prometheus-stack loki
-terraform destroy
-# ECR repos are destroyed too: next session, re-run step 3b after apply
-# (or `gh variable delete ECR_REGISTRY` to deploy from Docker Hub again)
+gh variable list
+cd ../..
 ```
 
-Step by step, with checks: [docs/infra.md](docs/infra.md) (runbook) →
+### Step 7: Run the pipeline: scan, build, push, deploy to dev
+
+```bash
+gh workflow run devsecops-pipeline.yml --ref main
+gh run watch                                  # pick the run; all 8 stages should go green
+```
+
+Stage 8 commits the new image tag to `deploy/envs/dev/values.yaml`
+(`chore(gitops): deploy <sha> to dev`). Argo CD sees that commit and rolls dev:
+
+```bash
+git pull
+kubectl -n dev get deploy devboard-backend-deployment \
+  -o jsonpath='{.spec.template.spec.containers[0].image}'   # .../devboard-backend:<sha>
+```
+
+### Step 8: Promote dev → staging → prod
+
+Promotion never rebuilds: it re-scans the images dev is running and copies the
+same image refs into the next environment's values file.
+
+```bash
+gh workflow run promote.yml --ref main -f target=staging
+gh run watch                                  # then Argo CD rolls staging
+
+gh workflow run promote.yml --ref main -f target=prod
+# prod waits for you: open the run in GitHub → Review deployments → tick prod → Approve and deploy
+gh run watch                                  # then Argo CD rolls prod (on RDS)
+```
+
+The git log is now the deploy log:
+`deploy <sha> to dev` → `promote dev -> staging (<sha>)` → `promote staging -> prod (<sha>)`.
+
+### Step 9: Open it
+
+```bash
+# The app (public). prod on :80, staging on :8081, dev on :8082
+kubectl -n envoy-gateway-system get svc \
+  -o jsonpath='{.items[?(@.spec.type=="LoadBalancer")].status.loadBalancer.ingress[0].hostname}'
+
+# Argo CD and Grafana (your IP only), on the admin ALB
+kubectl -n argocd get ingress argocd-server -o jsonpath='{.status.loadBalancer.ingress[0].hostname}'
+```
+
+| What | URL | User | Password |
+|---|---|---|---|
+| App, prod | `http://<app NLB>` | - | - |
+| App, staging / dev | `http://<app NLB>:8081` / `:8082` | - | - |
+| Argo CD | `http://<admin ALB>` | `admin` | command below |
+| Grafana | `http://<admin ALB>/grafana/` | `admin` | command below |
+
+```bash
+# Argo CD password
+kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
+# Grafana password
+aws secretsmanager get-secret-value --secret-id devboard/grafana/admin \
+  --query SecretString --output text --region us-west-2
+```
+
+PowerShell has no `base64`, so decode the Argo CD password like this:
+
+```powershell
+[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String((kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}')))
+```
+
+Use `http://`, not `https://`: there is no certificate unless you set
+`argocd_certificate_arn`, so the browser shows "Not secure".
+
+### Step 10: Check it end to end
+
+```bash
+APP=http://<app NLB>
+curl -s $APP/api/projects                # data from RDS (prod)
+curl -s $APP/api/chat/status             # {"available":true,"model":"qwen2.5:1.5b","model_ready":true}
+curl -sN -X POST $APP/api/chat -H 'Content-Type: application/json' \
+  -d '{"message":"Which tasks are high priority?","project_id":1}'   # streams an answer (~30-45 s on CPU)
+```
+
+In Grafana: **Dashboards → Kubernetes / Compute Resources / Namespace (Pods)**,
+and **Explore → Loki → `{namespace="prod"}`** for live logs.
+
+### Step 11: Tear it down (end of every session)
+
+Delete the Argo CD apps first, so their EBS volumes and load balancers are
+removed by Kubernetes before Terraform deletes the VPC:
+
+```bash
+kubectl -n argocd delete application devboard-dev devboard-staging devboard-prod ollama kube-prometheus-stack loki
+cd infra/eks
+terraform plan -destroy -out=destroy.tfplan
+terraform apply destroy.tfplan
+```
+
+The state bucket (step 3) stays. ECR repos are deleted too, so next session
+run steps 4 → 7 again (`gh variable delete ECR_REGISTRY` makes dev deploy from
+Docker Hub instead).
+
+### If something goes wrong
+
+Real problems hit on the first run, and the fix for each:
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Stage 1 (gitleaks) fails on `k8s/06-secrets.yml` / `k8s/eks/03-secrets.yml` | Old, already-deleted demo manifests in git history held the password `devboard` | Verified false positives are listed by fingerprint in [`.gitleaksignore`](.gitleaksignore); any new leak still fails |
+| Stage 7 fails with `Not authorized to perform sts:AssumeRoleWithWebIdentity` | The repo uses GitHub's **immutable OIDC subject** (`repo:owner@id/name@id:...`), the role trusted the classic one | Set `github_oidc_sub_prefix` in Terraform to `sub_claim_prefix` from `gh api repos/OWNER/REPO/actions/oidc/customization/sub`, then apply |
+| `terraform plan` always wants to change `rds.force_ssl` | Static parameter on PG16, AWS stores it as `pending-reboot` | Already pinned with `apply_method = "pending-reboot"` in `infra/eks/rds.tf` |
+| Argo CD says "Invalid username or password" with the right password | After 5 failed logins Argo CD rejects **every** attempt for 5 minutes | Wait 5 minutes without trying, then paste (don't type) the password. Each failed try restarts the timer |
+| `kubectl` or Argo CD times out | Your public IP changed | Update `api_allowed_cidrs` in `terraform.tfvars`, `terraform apply` |
+| The AI assistant shows offline | The model is still downloading, or the env runs images older than the assistant | `curl <env>/api/chat/status`: `model_ready:false` means wait; a 404 means promote newer images (steps 7-8) |
+| Local: backend loops on "waiting for postgres", Postgres logs `password authentication failed` | An old `pgdata` volume keeps the password it was created with; `.env` is only read on first init | `docker compose down -v` (wipes local data), or `docker exec devboard-postgres psql -U postgres -c "ALTER USER postgres PASSWORD '<value from .env>'"` |
+
+More detail per part: [docs/infra.md](docs/infra.md) (runbook) →
 [docs/gitops-apps.md](docs/gitops-apps.md) → [docs/observability.md](docs/observability.md) →
 [docs/aiops.md](docs/aiops.md).
 
