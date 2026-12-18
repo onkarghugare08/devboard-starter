@@ -608,23 +608,91 @@ and **Explore → Loki → `{namespace="prod"}`** for live logs.
 
 ### Step 11: Tear it down (end of every session)
 
-Delete the Argo CD apps first, so their EBS volumes and load balancers are
-removed by Kubernetes before Terraform deletes the VPC:
+Some AWS resources are created by **Kubernetes**, not Terraform: the two load
+balancers (app NLB, admin ALB) and the EBS volumes behind Postgres, Prometheus,
+Loki and Ollama. Remove those first, while the load balancer controller is still
+running. Otherwise they are left behind and `terraform destroy` gets stuck on
+the VPC.
+
+**11a. Stop Argo CD from re-creating apps.** The root `platform` app has
+self-heal on: delete a child app and it comes straight back. Pause it first:
 
 ```bash
-kubectl -n argocd delete application devboard-dev devboard-staging devboard-prod ollama kube-prometheus-stack loki
-cd infra/eks
-terraform plan -destroy -out=destroy.tfplan
-terraform apply destroy.tfplan
+kubectl -n argocd patch application platform --type json \
+  -p '[{"op":"remove","path":"/spec/syncPolicy/automated"}]'
 ```
 
-The S3 state bucket (step 3) stays, on purpose: next session you go straight
-to step 4. ECR repos are deleted too, so next session run steps 4 → 7 again
-(`gh variable delete ECR_REGISTRY` makes dev deploy from Docker Hub instead).
+**11b. Delete the workload apps.** Their Argo CD finalizers delete the pods,
+services and volumes (the StorageClass uses `reclaimPolicy: Delete`, so the EBS
+disks go too):
 
-**Removing the S3 state bucket too** (only when you are completely done with the
-project, after the destroy above). Its versions must be deleted before the bucket
-can be, and `prevent_destroy` must be turned off first:
+```bash
+kubectl -n argocd delete application devboard-dev devboard-staging devboard-prod \
+  ollama kube-prometheus-stack loki alloy
+kubectl -n argocd get applications          # wait until only these are left:
+# aws-load-balancer-controller  cluster-autoscaler  envoy-gateway  external-secrets  platform
+```
+
+**11c. Delete the load balancers and wait until AWS confirms they are gone.**
+
+```bash
+kubectl -n envoy-gateway-system delete gateway devboard    # the app NLB
+kubectl delete ingress -A --all                            # the admin ALB (Argo CD, Grafana)
+
+# repeat until both print 0 (about 1-2 minutes)
+aws elbv2 describe-load-balancers --region us-west-2 --query 'length(LoadBalancers)'
+kubectl get pv --no-headers | wc -l
+```
+
+**11d. Destroy the stack** (about 15-20 minutes; the node group and the EKS
+control plane take the longest):
+
+```bash
+cd infra/eks
+terraform plan -destroy -out=destroy.tfplan   # 103 to destroy: exactly what step 4 created
+terraform apply destroy.tfplan
+terraform state list | wc -l                  # 0
+cd ../..
+```
+
+**11e. Check nothing is left** (every number should be 0):
+
+```bash
+R=us-west-2
+aws eks list-clusters --region $R --query 'length(clusters)'
+aws rds describe-db-instances --region $R --query 'length(DBInstances)'
+aws ecr describe-repositories --region $R --query 'length(repositories)'
+aws ec2 describe-nat-gateways --region $R --filter Name=state,Values=available,pending --query 'length(NatGateways)'
+aws ec2 describe-addresses --region $R --query 'length(Addresses)'
+aws ec2 describe-volumes --region $R --query 'length(Volumes)'
+aws elbv2 describe-load-balancers --region $R --query 'length(LoadBalancers)'
+```
+
+The S3 state bucket (step 3) and the budget (step 1) stay, on purpose: next
+session you go straight to step 4. ECR repos are deleted, so run steps 4 → 8
+again (until then, `gh variable delete ECR_REGISTRY` makes dev deploy from
+Docker Hub, and the pipeline's ECR push would fail).
+
+#### Removing everything (when you are done with the project)
+
+After 11a-11e, run these from the repo root to leave nothing behind.
+
+**The GitHub variables**, which point at the deleted ECR repos and IAM role:
+
+```bash
+for v in ECR_ENABLED AWS_REGION AWS_ROLE_ARN ECR_REGISTRY; do gh variable delete $v; done
+```
+
+**The budget:**
+
+```bash
+ACCOUNT=$(aws sts get-caller-identity --query Account --output text)
+aws budgets delete-budget --account-id "$ACCOUNT" --budget-name devboard-monthly-20usd
+```
+
+**The S3 state bucket.** It is versioned, so every version and delete marker
+must go before the bucket can be deleted, and `prevent_destroy` must be turned
+off for this one run:
 
 ```bash
 BUCKET=$(terraform -chdir=infra/bootstrap output -raw state_bucket)
@@ -635,14 +703,25 @@ aws s3api delete-objects --bucket $BUCKET --delete "$(aws s3api list-object-vers
 aws s3api delete-objects --bucket $BUCKET --delete "$(aws s3api list-object-versions --bucket $BUCKET \
   --query '{Objects: DeleteMarkers[].{Key:Key,VersionId:VersionId}}' --output json)"
 
-# 2. In infra/bootstrap/main.tf set  prevent_destroy = false , then:
+# 2. Turn off prevent_destroy, destroy the bucket, then put the protection back
 cd infra/bootstrap
-terraform plan -destroy -out=destroy.tfplan
+sed -i 's/prevent_destroy = true/prevent_destroy = false/' main.tf
+terraform plan -destroy -out=destroy.tfplan   # 7 to destroy: the bucket and its settings
 terraform apply destroy.tfplan
+git checkout main.tf                          # prevent_destroy = true again, git unchanged
+cd ../..
 ```
 
 If a `delete-objects` call fails with `Objects` set to `null`, there was nothing of
 that kind to delete: go to the next command.
+
+**Your kubeconfig** still has a context for the deleted cluster:
+
+```bash
+kubectl config delete-context arn:aws:eks:us-west-2:<ACCOUNT_ID>:cluster/devboard
+```
+
+The next run then starts again from step 1.
 
 ### If something goes wrong
 
@@ -654,6 +733,8 @@ Real problems hit on the first run, and the fix for each:
 | Stage 7 fails with `Not authorized to perform sts:AssumeRoleWithWebIdentity` | The repo uses GitHub's **immutable OIDC subject** (`repo:owner@id/name@id:...`), the role trusted the classic one | Set `github_oidc_sub_prefix` in Terraform to `sub_claim_prefix` from `gh api repos/OWNER/REPO/actions/oidc/customization/sub`, then apply |
 | `terraform plan` always wants to change `rds.force_ssl` | Static parameter on PG16, AWS stores it as `pending-reboot` | Already pinned with `apply_method = "pending-reboot"` in `infra/eks/rds.tf` |
 | Argo CD says "Invalid username or password" with the right password | After 5 failed logins Argo CD rejects **every** attempt for 5 minutes | Wait 5 minutes without trying, then paste (don't type) the password. Each failed try restarts the timer |
+| Apps come back right after `kubectl delete application` | The root `platform` app has self-heal on and re-creates its children | Remove its automated sync first (step 11a) |
+| `terraform destroy` hangs on the VPC or subnets | Load balancers or EBS volumes made by Kubernetes still exist | Delete them while the cluster is up (steps 11b-11c), or remove them in the EC2 console, then re-run destroy |
 | `kubectl` or Argo CD times out | Your public IP changed | Update `api_allowed_cidrs` in `terraform.tfvars`, `terraform apply` |
 | The AI assistant shows offline | The model is still downloading, or the env runs images older than the assistant | `curl <env>/api/chat/status`: `model_ready:false` means wait; a 404 means promote newer images (steps 7-8) |
 | Local: backend loops on "waiting for postgres", Postgres logs `password authentication failed` | An old `pgdata` volume keeps the password it was created with; `.env` is only read on first init | `docker compose down -v` (wipes local data), or `docker exec devboard-postgres psql -U postgres -c "ALTER USER postgres PASSWORD '<value from .env>'"` |
