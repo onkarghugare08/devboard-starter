@@ -59,11 +59,12 @@ Running on AWS EKS (us-west-2), deployed by Argo CD from this repo.
 ![kubectl output](docs/images/kubectl-terminal.png)
 
 <details>
-<summary>AWS console: EKS, ECR and RDS</summary>
+<summary>AWS console: EKS, ECR, RDS and the S3 state bucket</summary>
 
 ![EKS cluster](docs/images/eks-cluster.png)
 ![ECR repositories](docs/images/ecr-repos.png)
 ![RDS prod database](docs/images/rds-prod.png)
+![Terraform state bucket in S3](docs/images/s3-state-bucket.png)
 
 </details>
 
@@ -365,6 +366,7 @@ hand, and the cluster always matches git (Argo CD self-heals manual edits).
  └──────────────────────────────────────────────────────────────────────────────────┘
    nodes pull app images from Amazon ECR (devboard-backend / devboard-frontend)
    region us-west-2 · 2-3 × m7i-flex.large on-demand · CI reaches AWS via GitHub OIDC
+   Terraform state: S3 bucket devboard-tfstate-<account>-us-west-2 (versioned, kept after destroy)
 ```
 
 ---
@@ -448,6 +450,35 @@ terraform apply bootstrap.tfplan
 terraform output -raw backend_hcl > ../eks/backend.hcl
 cd ../..
 ```
+
+**What the S3 bucket is for.** Terraform keeps a record of everything it created
+(the *state*). Keeping it in S3 instead of on your laptop means it is never lost,
+every change is saved as a new version, and two runs can't change the cluster at
+the same time.
+
+| | |
+|---|---|
+| Name | `devboard-tfstate-<ACCOUNT_ID>-us-west-2` (the account id keeps it globally unique) |
+| Holds | `devboard/eks/terraform.tfstate` (the EKS stack's state, ~400 KB) and, only while a plan/apply runs, `terraform.tfstate.tflock` |
+| Locking | S3-native lock file (`use_lockfile = true`), so no DynamoDB table is needed |
+| Safety | Versioning on, old versions kept 90 days, AES-256 encryption, all public access blocked, HTTPS-only bucket policy |
+| Protection | `prevent_destroy`: neither `terraform destroy` nor a mistake can delete it |
+| Cost | A few cents a month |
+
+Look inside it:
+
+```bash
+BUCKET=$(terraform -chdir=infra/bootstrap output -raw state_bucket)
+aws s3 ls s3://$BUCKET --recursive --human-readable      # the current state file
+aws s3api list-object-versions --bucket $BUCKET \
+  --query 'Versions[].[LastModified,Size,IsLatest]' --output table   # one version per apply
+```
+
+The bootstrap stack's own state (it only knows about this bucket) stays local in
+`infra/bootstrap/terraform.tfstate`, which is git-ignored. Keep that file: you
+need it to change or delete the bucket later.
+
+![The Terraform state bucket in S3](docs/images/s3-state-bucket.png)
 
 ### Step 4: The cluster, network, RDS, ECR and Argo CD (~20 min)
 
@@ -587,9 +618,31 @@ terraform plan -destroy -out=destroy.tfplan
 terraform apply destroy.tfplan
 ```
 
-The state bucket (step 3) stays. ECR repos are deleted too, so next session
-run steps 4 → 7 again (`gh variable delete ECR_REGISTRY` makes dev deploy from
-Docker Hub instead).
+The S3 state bucket (step 3) stays, on purpose: next session you go straight
+to step 4. ECR repos are deleted too, so next session run steps 4 → 7 again
+(`gh variable delete ECR_REGISTRY` makes dev deploy from Docker Hub instead).
+
+**Removing the S3 state bucket too** (only when you are completely done with the
+project, after the destroy above). Its versions must be deleted before the bucket
+can be, and `prevent_destroy` must be turned off first:
+
+```bash
+BUCKET=$(terraform -chdir=infra/bootstrap output -raw state_bucket)
+
+# 1. Delete every stored version, then every delete marker (lock files leave these)
+aws s3api delete-objects --bucket $BUCKET --delete "$(aws s3api list-object-versions --bucket $BUCKET \
+  --query '{Objects: Versions[].{Key:Key,VersionId:VersionId}}' --output json)"
+aws s3api delete-objects --bucket $BUCKET --delete "$(aws s3api list-object-versions --bucket $BUCKET \
+  --query '{Objects: DeleteMarkers[].{Key:Key,VersionId:VersionId}}' --output json)"
+
+# 2. In infra/bootstrap/main.tf set  prevent_destroy = false , then:
+cd infra/bootstrap
+terraform plan -destroy -out=destroy.tfplan
+terraform apply destroy.tfplan
+```
+
+If a `delete-objects` call fails with `Objects` set to `null`, there was nothing of
+that kind to delete: go to the next command.
 
 ### If something goes wrong
 
