@@ -2,10 +2,9 @@
 # Bumped automatically by stage 8 (.github/workflows/08-deploy-dev.yml) on every merge to main.
 # Do not edit the image lines by hand: git history here IS the deploy log.
 backend:
-  image: onkar1817/devboard-backend:cb39346
+  image: 413948095982.dkr.ecr.us-west-2.amazonaws.com/devboard-backend:9757d22
 frontend:
-  image: onkar1817/devboard-frontend:cb39346
-
+  image: 413948095982.dkr.ecr.us-west-2.amazonaws.com/devboard-frontend:9757d22
 # Layered on devboard-chart/values.yaml + values-eks.yaml by the Argo CD
 # Application devboard-dev (gitops/platform/templates/devboard.yaml).
 namespace: dev
