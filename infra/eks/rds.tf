@@ -35,8 +35,9 @@ resource "aws_db_parameter_group" "postgres" {
 
   # Clients must use TLS (the app needs sslmode=require in prod).
   parameter {
-    name  = "rds.force_ssl"
-    value = "1"
+    name         = "rds.force_ssl"
+    value        = "1"
+    apply_method = "pending-reboot" # static on PG16: AWS stores it this way, so match it to avoid drift
   }
 
   parameter {

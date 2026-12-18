@@ -68,6 +68,17 @@ variable "github_repository" {
   default     = "onkarghugare08/devboard-starter"
 }
 
+variable "github_oidc_sub_prefix" {
+  description = <<-EOT
+    Start of the OIDC "sub" claim GitHub sends for this repo, up to ":ref:...".
+    Repos on GitHub's immutable subject format include the owner and repo ids;
+    read yours with: gh api repos/OWNER/REPO/actions/oidc/customization/sub
+    (sub_claim_prefix). Empty = classic format "repo:<github_repository>".
+  EOT
+  type        = string
+  default     = "repo:onkarghugare08@181204241/devboard-starter@1401661178"
+}
+
 variable "gitops_repo_url" {
   description = "Git repo Argo CD syncs from (public HTTPS, no credentials needed)"
   type        = string
