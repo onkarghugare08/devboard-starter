@@ -1,0 +1,9 @@
+# Verified false positives: gitleaks skips exactly these findings (by fingerprint)
+# and still fails the build on anything new.
+#
+# Both are old Kubernetes Secret manifests from the original starter that held
+# the demo password "devboard" (base64). The files were deleted in 390a57c and
+# nothing deployed uses that value: every database password now comes from AWS
+# Secrets Manager (EKS) or .env (local).
+682d15fccb77683f32c55fbab780dbd76b2bae65:k8s/06-secrets.yml:kubernetes-secret-yaml:1
+d2030f80935bf99c9c7c465e30fbe9a7ef2c4e60:k8s/eks/03-secrets.yml:kubernetes-secret-yaml:1
